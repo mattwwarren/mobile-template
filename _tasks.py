@@ -5,6 +5,7 @@ This script runs automatically after copier generates a new project.
 It handles initial setup tasks that would otherwise be manual.
 """
 
+import os
 import re
 import shutil
 import subprocess
@@ -211,7 +212,11 @@ def main() -> int:
 
     replace_placeholders()
     copy_env_file()
-    run_npm_install()
+    if os.environ.get("MOBILE_TEMPLATE_SKIP_INSTALL") == "1":
+        log_step("Step 3/4: Install Dependencies")
+        log_warning("Skipping npm install because MOBILE_TEMPLATE_SKIP_INSTALL=1")
+    else:
+        run_npm_install()
     init_git()
 
     print("\n" + "=" * 60)

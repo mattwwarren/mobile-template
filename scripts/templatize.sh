@@ -58,10 +58,6 @@ EXCLUDE_PATTERNS=(
     "ios"
     "android"
     ".templatized"
-    # Excluded by design (ARCHITECTURE.md invariant 8): generated projects
-    # resolve dependencies fresh from the registry rather than carrying a
-    # frozen lockfile.
-    "package-lock.json"
     "coverage"
     ".DS_Store"
     "*.log"
@@ -129,6 +125,95 @@ if [[ -f "${OUTPUT_DIR}/package.json" ]]; then
     mv "${OUTPUT_DIR}/package.json" "${OUTPUT_DIR}/package.json.jinja"
     echo "  Templated: package.json -> package.json.jinja"
 fi
+
+# package-lock.json -> package-lock.json.jinja
+if [[ ! -f "${OUTPUT_DIR}/package-lock.json" ]]; then
+    echo -e "${RED}  ERROR: package-lock.json was not copied${NC}"
+    exit 1
+fi
+
+LOCK_WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "${LOCK_WORK_DIR}"' EXIT
+cp "${PROJECT_ROOT}/package.json" "${LOCK_WORK_DIR}/package.json"
+cp "${OUTPUT_DIR}/package-lock.json" "${LOCK_WORK_DIR}/package-lock.json"
+
+node - "${LOCK_WORK_DIR}/package.json" "${EAS_UPDATES_PACKAGE}" <<'NODE'
+const fs = require("node:fs")
+const [manifestPath, packageName] = process.argv.slice(2)
+const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"))
+if (!manifest.dependencies || !Object.hasOwn(manifest.dependencies, packageName)) {
+  throw new Error(`Expected ${packageName} in the source manifest dependencies`)
+}
+delete manifest.dependencies[packageName]
+fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
+NODE
+
+(
+    cd "${LOCK_WORK_DIR}"
+    npm install --package-lock-only --offline --ignore-scripts --no-audit --no-fund
+)
+
+node - "${OUTPUT_DIR}/package-lock.json" "${LOCK_WORK_DIR}/package-lock.json" "${LOCK_WORK_DIR}/package.json" "${EAS_UPDATES_PACKAGE}" <<'NODE'
+const fs = require("node:fs")
+const { isDeepStrictEqual } = require("node:util")
+const [sourceLockPath, disabledLockPath, manifestPath, packageName] = process.argv.slice(2)
+const sourceLock = JSON.parse(fs.readFileSync(sourceLockPath, "utf8"))
+const disabledLock = JSON.parse(fs.readFileSync(disabledLockPath, "utf8"))
+const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"))
+const sourcePackages = sourceLock.packages
+const disabledPackages = disabledLock.packages
+
+if (Object.hasOwn(manifest.dependencies ?? {}, packageName)) {
+  throw new Error(`${packageName} remains in the EAS-disabled manifest`)
+}
+if (Object.hasOwn(disabledPackages[""].dependencies ?? {}, packageName)) {
+  throw new Error(`${packageName} remains in the EAS-disabled lock root`)
+}
+if (Object.hasOwn(disabledPackages, `node_modules/${packageName}`)) {
+  throw new Error(`${packageName} remains installed in the EAS-disabled lock`)
+}
+
+for (const [manifestKey, lockKey] of [
+  ["dependencies", "dependencies"],
+  ["devDependencies", "devDependencies"],
+]) {
+  if (!isDeepStrictEqual(manifest[manifestKey] ?? {}, disabledPackages[""][lockKey] ?? {})) {
+    throw new Error(`EAS-disabled lock root ${lockKey} do not match package.json`)
+  }
+}
+
+for (const [path, lockEntry] of Object.entries(disabledPackages)) {
+  if (path === "") continue
+  const sourceEntry = sourcePackages[path]
+  if (!sourceEntry) throw new Error(`EAS-disabled lock added package path ${path}`)
+  for (const field of ["version", "resolved", "integrity"]) {
+    if (!isDeepStrictEqual(lockEntry[field], sourceEntry[field])) {
+      throw new Error(`EAS-disabled lock changed ${field} for ${path}`)
+    }
+  }
+}
+NODE
+
+node - "${OUTPUT_DIR}/package-lock.json" "${LOCK_WORK_DIR}/package-lock.json" "${OUTPUT_DIR}/package-lock.json.jinja" <<'NODE'
+const fs = require("node:fs")
+const [sourceLockPath, disabledLockPath, templatePath] = process.argv.slice(2)
+const enabledLock = JSON.parse(fs.readFileSync(sourceLockPath, "utf8"))
+const disabledLock = JSON.parse(fs.readFileSync(disabledLockPath, "utf8"))
+
+for (const lock of [enabledLock, disabledLock]) {
+  lock.name = "{{ project_slug }}"
+  lock.packages[""].name = "{{ project_slug }}"
+}
+
+const serialize = (lock) => `${JSON.stringify(lock, null, 2)}\n`
+const template = `{%- if enable_eas %}\n${serialize(enabledLock)}{%- else %}\n${serialize(disabledLock)}{%- endif %}\n`
+fs.writeFileSync(templatePath, template)
+fs.unlinkSync(sourceLockPath)
+NODE
+
+rm -rf "${LOCK_WORK_DIR}"
+trap - EXIT
+echo "  Templated: package-lock.json -> package-lock.json.jinja"
 
 # app.json -> app.json.jinja
 if [[ -f "${OUTPUT_DIR}/app.json" ]]; then

@@ -5,6 +5,9 @@ describe('validate-template.yml workflow policy', () => {
   const projectRoot = join(__dirname, '../..')
   const workflowPath = join(projectRoot, '.github/workflows/validate-template.yml')
   const workflowText = readFileSync(workflowPath, 'utf-8')
+  const templatizeText = readFileSync(join(projectRoot, 'scripts/templatize.sh'), 'utf-8')
+  const copierText = readFileSync(join(projectRoot, 'copier.yaml'), 'utf-8')
+  const tasksText = readFileSync(join(projectRoot, '_tasks.py'), 'utf-8')
   const publishWorkflowText = readFileSync(
     join(projectRoot, '.github/workflows/publish-template.yml'),
     'utf-8'
@@ -34,6 +37,55 @@ describe('validate-template.yml workflow policy', () => {
   describe('Expo dependency drift gate', () => {
     it('runs `expo install --check` in at least one step', () => {
       expect(workflowText).toMatch(/run:\s*.*expo install --check/)
+    })
+  })
+
+  describe('Generated package lock', () => {
+    it('renders the tracked lock through templatize and Copier', () => {
+      expect(templatizeText).toContain('package-lock.json.jinja')
+      expect(templatizeText).toContain('npm install --package-lock-only --offline')
+      expect(templatizeText).toContain('project_slug')
+      expect(templatizeText).not.toMatch(/"package-lock\.json"/)
+      expect(copierText).not.toMatch(/^[ \t]*- "package-lock\.json"[ \t]*$/m)
+    })
+
+    it('skips post-copy installation only during validation generation', () => {
+      const generationStep = workflowText.match(
+        /      - name: Generate project[\s\S]*?(?=      - name: Verify generated Copier answers)/
+      )?.[0]
+
+      expect(generationStep).toContain("MOBILE_TEMPLATE_SKIP_INSTALL: '1'")
+      expect(workflowText.match(/MOBILE_TEMPLATE_SKIP_INSTALL/g)).toHaveLength(1)
+      expect(tasksText).toContain('os.environ.get("MOBILE_TEMPLATE_SKIP_INSTALL") == "1"')
+      expect(tasksText).toContain('Skipping npm install because MOBILE_TEMPLATE_SKIP_INSTALL=1')
+    })
+
+    it('compares each generated lock before an unconditional npm ci and downstream checks', () => {
+      const lockCheckIndex = workflowText.indexOf('      - name: Verify generated package lock')
+      const installIndex = workflowText.indexOf('      - name: Install dependencies')
+      const expoCheckIndex = workflowText.indexOf('      - name: Check Expo dependency alignment')
+      const lintIndex = workflowText.indexOf('      - name: Lint')
+      const typecheckIndex = workflowText.indexOf('      - name: Typecheck')
+      const testIndex = workflowText.indexOf('      - name: Test')
+      const installStep = workflowText.slice(installIndex, expoCheckIndex)
+
+      expect(workflowText).toContain('name: default')
+      expect(workflowText).toContain('name: auth-enabled')
+      expect(workflowText).toContain('name: eas-disabled')
+      expect(lockCheckIndex).toBeGreaterThan(workflowText.indexOf('      - name: Generate project'))
+      expect(installIndex).toBeGreaterThan(lockCheckIndex)
+      expect(expoCheckIndex).toBeGreaterThan(installIndex)
+      expect(lintIndex).toBeGreaterThan(expoCheckIndex)
+      expect(typecheckIndex).toBeGreaterThan(lintIndex)
+      expect(testIndex).toBeGreaterThan(typecheckIndex)
+      expect(installStep).toMatch(/^[ \t]+run: npm ci$/m)
+      expect(installStep).not.toMatch(/continue-on-error:|^[ \t]+if:/m)
+      expect(workflowText).not.toMatch(/^[ \t]+run: npm install$/m)
+      const lockCheck = workflowText.slice(lockCheckIndex, installIndex)
+      expect(lockCheck).toContain('assert.deepStrictEqual')
+      expect(lockCheck).toContain('node_modules/${easUpdatesPackage}')
+      expect(lockCheck).toContain('resolved')
+      expect(lockCheck).toContain('integrity')
     })
   })
 

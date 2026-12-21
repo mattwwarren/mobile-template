@@ -141,6 +141,8 @@ jobs:
           git -C "$TEMPLATE_REPO" commit --quiet --allow-empty -m "Current template $GITHUB_SHA"
           printf 'TEMPLATE_REPO=%s\n' "$TEMPLATE_REPO" >> "$GITHUB_ENV"
       - name: Generate project (${{ matrix.config.name }})
+        env:
+          MOBILE_TEMPLATE_SKIP_INSTALL: '1'
         run: |
           copier copy "$TEMPLATE_REPO" /tmp/test-project --vcs-ref=HEAD --trust --defaults ${{ matrix.config.args }} --data bundle_id=${{ matrix.config.bundle_id }}
       - name: Verify generated Copier answers
@@ -193,6 +195,53 @@ jobs:
               raise SystemExit("inactive auth provider should be omitted or retain its none default")
           print(f"Verified Copier answers from {answers['_src_path']} at {answers['_commit']}")
           PY
+      - name: Verify generated package lock
+        env:
+          PROJECT_SLUG: ${{ matrix.config.project_slug }}
+          EAS_ENABLED: ${{ matrix.config.eas_enabled }}
+        run: |
+          node <<'NODE'
+          const assert = require('node:assert/strict')
+          const fs = require('node:fs')
+          const sourceManifest = JSON.parse(fs.readFileSync('package.json', 'utf8'))
+          const sourceLock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'))
+          const generatedManifest = JSON.parse(fs.readFileSync('/tmp/test-project/package.json', 'utf8'))
+          const generatedLock = JSON.parse(fs.readFileSync('/tmp/test-project/package-lock.json', 'utf8'))
+          const sourceRoot = sourceLock.packages?.['']
+          const generatedRoot = generatedLock.packages?.['']
+          const projectSlug = process.env.PROJECT_SLUG
+          const easUpdatesPackage = require('./scripts/eas-updates-package.js')
+
+          assert.ok(sourceRoot, 'source lock has no root package entry')
+          assert.ok(generatedRoot, 'generated lock has no root package entry')
+          assert.deepStrictEqual(sourceRoot.dependencies ?? {}, sourceManifest.dependencies ?? {}, 'source lock root dependencies do not match package.json')
+          assert.deepStrictEqual(sourceRoot.devDependencies ?? {}, sourceManifest.devDependencies ?? {}, 'source lock root devDependencies do not match package.json')
+          assert.equal(generatedManifest.name, projectSlug, 'generated manifest name does not match the project slug')
+          assert.equal(generatedLock.name, generatedManifest.name, 'generated lock name does not match the manifest')
+          assert.equal(generatedRoot.name, generatedManifest.name, 'generated lock root name does not match the manifest')
+          assert.deepStrictEqual(generatedRoot.dependencies ?? {}, generatedManifest.dependencies ?? {}, 'lock root dependencies do not match the generated manifest')
+          assert.deepStrictEqual(generatedRoot.devDependencies ?? {}, generatedManifest.devDependencies ?? {}, 'lock root devDependencies do not match the generated manifest')
+
+          if (process.env.EAS_ENABLED === 'true') {
+            const expectedLock = structuredClone(sourceLock)
+            expectedLock.name = projectSlug
+            expectedLock.packages[''].name = projectSlug
+            assert.deepStrictEqual(generatedLock, expectedLock, 'EAS-enabled lock differs from the template lock beyond its root names')
+          } else {
+            assert.equal(Object.hasOwn(generatedManifest.dependencies ?? {}, easUpdatesPackage), false, `${easUpdatesPackage} remains in the generated manifest`)
+            assert.equal(Object.hasOwn(generatedRoot.dependencies ?? {}, easUpdatesPackage), false, `${easUpdatesPackage} remains in the lock root`)
+            assert.equal(Object.hasOwn(generatedLock.packages, `node_modules/${easUpdatesPackage}`), false, `${easUpdatesPackage} remains installed in the generated lock`)
+            for (const [path, generatedEntry] of Object.entries(generatedLock.packages)) {
+              if (path === '') continue
+              assert.equal(Object.hasOwn(sourceLock.packages, path), true, `generated lock added package path ${path}`)
+              const sourceEntry = sourceLock.packages[path]
+              for (const field of ['version', 'resolved', 'integrity']) {
+                assert.deepStrictEqual(generatedEntry[field], sourceEntry[field], `generated lock changed ${field} for ${path}`)
+              }
+            }
+          }
+          console.log(`Verified generated package lock for ${projectSlug}`)
+          NODE
       - name: Verify previous-tag Copier update
         if: matrix.config.name == 'default'
         shell: bash
@@ -286,7 +335,7 @@ jobs:
           if grep -q "runtimeVersion" /tmp/test-project/app.json; then echo "runtimeVersion should be absent"; exit 1; fi
       - name: Install dependencies
         working-directory: /tmp/test-project
-        run: npm install
+        run: npm ci
       - name: Check Expo dependency alignment
         working-directory: /tmp/test-project
         run: npx expo install --check

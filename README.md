@@ -186,6 +186,13 @@ and the remaining template options. `--trust` lets this template run its
 post-copy Python setup, which installs npm dependencies and initializes a Git
 repository in the generated app.
 
+Maintainers upgrade dependencies with npm and Expo tooling, then commit the
+resulting `package.json` and `package-lock.json` together. The Validate Template
+workflow checks generated projects against that lock. Review dependency and
+lockfile changes together, then run `npm ci` after updating them. Generated
+projects inherit the tested lock during generation and through `copier update`
+when they meet [Copier's update prerequisites](https://copier.readthedocs.io/en/stable/updating/).
+
 For local template development, templatize the runnable source and copy its
 output into a fresh destination:
 
