@@ -17,11 +17,12 @@ Testing Library RN.
 ## The template model: runnable-first
 
 Same convention as the other templates: `main` is a **directly runnable
-Expo app**; `scripts/templatize.sh` converts it to a Copier template at
-release (`.jinja` renames + name/slug substitution + `__PROJECT_NAME__`
-placeholders resolved by `_tasks.py`), and `publish-template.yml` pushes the
-result to the `copier` branch. `validate-template.yml` smoke-tests
-generation on every push/PR to `main`.
+Expo app**; `scripts/templatize.sh` converts it to a Copier template
+(`.jinja` renames + name/slug substitution + `__PROJECT_NAME__` placeholders
+resolved by `_tasks.py`). On a green push to `main`, `publish-template.yml`
+runs source CI and the `validate-template.yml` generation matrix, then pushes
+the checked output to the `copier` branch. `validate-template.yml` also runs
+directly on pull requests and weekly for drift checks.
 
 Copier variables: identity (`project_name`/`project_slug`), `bundle_id`,
 `api_url`, `auth_enabled` → `auth_provider`

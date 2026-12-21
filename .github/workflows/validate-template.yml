@@ -1,8 +1,6 @@
 name: Validate Template
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_call:
@@ -58,6 +56,8 @@ jobs:
       - name: Generate project (${{ matrix.config.name }})
         run: |
           copier copy .templatized /tmp/test-project --trust --defaults ${{ matrix.config.args }} --data bundle_id=${{ matrix.config.bundle_id }}
+      - name: Verify remote Copier command
+        run: grep -F 'copier copy gh:mattwwarren/mobile-template --vcs-ref copier ./my-mobile-app --trust' /tmp/test-project/README.md
       - name: Verify bundle id substitution
         run: |
           grep -F '"bundleIdentifier": "${{ matrix.config.bundle_id }}"' /tmp/test-project/app.json
