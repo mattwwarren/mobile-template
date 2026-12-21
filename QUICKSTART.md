@@ -35,7 +35,7 @@ EXPO_PUBLIC_USE_MOCKS=true
 EXPO_PUBLIC_AUTH_PROVIDER=mock
 ```
 
-Leaving `EXPO_PUBLIC_USE_MOCKS=true` here is what lets steps 4-5 below run against the in-memory `mockItemsApi` with no backend running.
+Leave `EXPO_PUBLIC_USE_MOCKS=true` to try items and dashboard statistics without a backend. You can skip optional type generation and start the app in step 5. Type generation requires an exported OpenAPI specification.
 
 ### 4. Generate Types (Optional)
 
@@ -60,3 +60,7 @@ Scan the QR code with Expo Go, or press `i` (iOS) / `a` (Android) to open in a s
 - **Customize theme:** Edit `src/lib/theme.ts`
 - **Run tests:** `npm test`
 - **Lint:** `npm run lint`
+- **Ship a build:** `eas build --profile preview`
+- **Push an OTA update:** `eas update --channel preview`
+
+See README's "Shipping & OTA Updates" section for the profile and channel details and the one-time `eas init` setup.

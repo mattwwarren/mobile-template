@@ -2,6 +2,8 @@ import { itemsApi } from '@/api/items'
 import type { DashboardStats, Item, ItemCreate, ItemUpdate, PaginatedResponse } from '@/api/types'
 
 // Mock the fetchApi to capture requests without making real network calls
+jest.mock('@/config', () => ({ USE_MOCKS: false }))
+
 jest.mock('@/api/client', () => ({
   fetchApi: jest.fn(),
   API_BASE_URL: 'http://localhost:4455',
