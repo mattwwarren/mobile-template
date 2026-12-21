@@ -52,7 +52,8 @@
       "!**/ios",
       "!**/android",
       "!**/.claude/cw-context.json*",
-      "!**/.claude/review-verdict.*"
+      "!**/.claude/review-verdict.*",
+      "!.cw"
     ]
   }
 }
