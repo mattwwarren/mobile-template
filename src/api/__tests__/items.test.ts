@@ -1,8 +1,13 @@
+import { createPaginatedItems } from '@/mocks/factories/items'
+
 type IsolatedApiClient = typeof import('@/api/client') & { fetchApi: jest.Mock }
 
+// mock-api uses createItem/createItemList for state and createDashboardStats for aggregates;
+// this suite uses createPaginatedItems for the real-API response. Dashboard expectations
+// derive from the selected API's current list after each mutation.
 describe('itemsApi mock/real switch', () => {
   it('routes to the real, fetchApi-backed implementation when USE_MOCKS is false', async () => {
-    const response = { items: [], total: 0, page: 1, size: 10, pages: 0 }
+    const response = createPaginatedItems(1, 10, 0)
     const mockFetchApi = jest.fn().mockResolvedValue(response)
     let request: (() => Promise<unknown>) | undefined
     let isolatedFetchApi: jest.Mock | undefined
