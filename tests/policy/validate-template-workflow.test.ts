@@ -50,10 +50,13 @@ describe('validate-template.yml workflow policy', () => {
       expect(trackedStep).toMatch(
         /^[ \t]+tracked=\$\(git ls-files --cached -- '\.claude\/cw-context\.json\*'\)[ \t]*$/m
       )
-      expect(trackedStep).toMatch(/^[ \t]+if \[ -n "\$tracked" \]; then[ \t]*$/m)
-      expect(trackedStep).toContain('printf \'%s\\n\' "$tracked"')
-      expect(trackedStep).toContain('git rm --cached')
-      expect(trackedStep).toMatch(/^[ \t]+exit 1[ \t]*$/m)
+      const nonEmptyBranch = trackedStep.match(
+        /^[ \t]+if \[ -n "\$tracked" \]; then\n([\s\S]*?)^[ \t]+fi[ \t]*$/m
+      )
+      expect(nonEmptyBranch).not.toBeNull()
+      expect(nonEmptyBranch?.[1]).toContain('printf \'%s\\n\' "$tracked"')
+      expect(nonEmptyBranch?.[1]).toContain('git rm --cached')
+      expect(nonEmptyBranch?.[1]).toMatch(/^[ \t]+exit 1[ \t]*$/m)
       expect(trackedStep).not.toMatch(/^[ \t]+continue-on-error:/m)
     })
   })
