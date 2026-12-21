@@ -5,6 +5,7 @@ on:
     branches: [main, copier]
   pull_request:
     branches: [main]
+  workflow_call:
 
 jobs:
   lint:

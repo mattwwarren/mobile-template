@@ -178,7 +178,20 @@ Zero violations policy: all checks must pass with zero errors.
 This template uses [Copier](https://copier.readthedocs.io/) for project generation:
 
 ```bash
-copier copy ./mobile-template ./my-mobile-app
+copier copy gh:mattwwarren/mobile-template --vcs-ref copier ./my-mobile-app --trust
+```
+
+Install Git and Copier 9.0 or newer first. Copier prompts for the project name
+and the remaining template options. `--trust` lets this template run its
+post-copy Python setup, which installs npm dependencies and initializes a Git
+repository in the generated app.
+
+For local template development, templatize the runnable source and copy its
+output into a fresh destination:
+
+```bash
+bash scripts/templatize.sh
+copier copy .templatized ./my-mobile-app --trust
 ```
 
 Template variables:

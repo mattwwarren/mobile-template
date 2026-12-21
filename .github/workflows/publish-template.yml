@@ -1,21 +1,34 @@
 name: Publish Template
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   validate:
     uses: ./.github/workflows/validate-template.yml
+    permissions:
+      contents: read
 
   publish:
-    needs: validate
+    needs: [ci, validate]
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: copier-publisher
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
@@ -24,17 +37,28 @@ jobs:
       - name: Templatize
         run: bash scripts/templatize.sh
       - name: Push to copier branch
+        working-directory: .templatized
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cd .templatized
+          set -euo pipefail
           git init
           git checkout -b copier
           git add .
-          git commit -m "chore: update template from ${{ github.sha }}"
-          git remote add origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
-          git push -f origin copier
-      - name: Tag copier branch
-        if: github.event_name == 'release'
-        run: |
-          cd .templatized
-          git tag ${{ github.event.release.tag_name }}
-          git push origin ${{ github.event.release.tag_name }}
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: update template from ${GITHUB_SHA}"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if ! main_tip=$(git ls-remote origin refs/heads/main | cut -f1); then
+            echo "Failed to read the remote main tip; refusing to publish." >&2
+            exit 1
+          fi
+          if [ -z "$main_tip" ]; then
+            echo "Remote main tip lookup returned no commit; refusing to publish." >&2
+            exit 1
+          fi
+          if [ "$main_tip" != "$GITHUB_SHA" ]; then
+            echo "Main advanced from $GITHUB_SHA to $main_tip; skipping superseded publish."
+            exit 0
+          fi
+          git push --force origin HEAD:refs/heads/copier

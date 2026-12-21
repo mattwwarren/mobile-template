@@ -176,7 +176,7 @@ MD_COUNT=0
 for mdfile in "${OUTPUT_DIR}"/*.md; do
     if [[ -f "$mdfile" ]]; then
         if grep -qE "mobile-template|Mobile Template" "$mdfile" 2>/dev/null; then
-            sed -i "s/mobile-template/${SED_SLUG}/g" "$mdfile"
+            sed -i "/^copier copy gh:mattwwarren\\/mobile-template --vcs-ref copier \\.\\/my-mobile-app --trust\$/! s/mobile-template/${SED_SLUG}/g" "$mdfile"
             sed -i "s/Mobile Template/${SED_NAME}/g" "$mdfile"
             mv "$mdfile" "${mdfile}.jinja"
             ((MD_COUNT++)) || true
