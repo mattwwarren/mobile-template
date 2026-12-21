@@ -65,6 +65,9 @@ EXCLUDE_PATTERNS=(
     "coverage"
     ".DS_Store"
     "*.log"
+    # Session planning and test artifacts are local workflow state, not template content.
+    ".cw"
+    ".cw/**"
     ".claude/cw-context.json*"
     ".claude/review-verdict.*"
     # Template infrastructure files (not for generated projects)
@@ -202,6 +205,14 @@ if [[ -f "${OUTPUT_DIR}/copier.yaml" ]]; then
     echo "  Preserved: copier.yaml"
 else
     echo -e "${RED}  ERROR: copier.yaml not found${NC}"
+fi
+
+# Verify the dynamic Copier answers filename survives the copy unchanged.
+if [[ -f "${OUTPUT_DIR}/{{_copier_conf.answers_file}}.jinja" ]]; then
+    echo "  Preserved: {{_copier_conf.answers_file}}.jinja"
+else
+    echo -e "${RED}  ERROR: {{_copier_conf.answers_file}}.jinja not found${NC}"
+    exit 1
 fi
 
 # Verify _tasks.py preserved
