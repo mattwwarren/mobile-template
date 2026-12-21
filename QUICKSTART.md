@@ -35,6 +35,8 @@ EXPO_PUBLIC_USE_MOCKS=true
 EXPO_PUBLIC_AUTH_PROVIDER=mock
 ```
 
+Leave `EXPO_PUBLIC_USE_MOCKS=true` to try items and dashboard statistics without a backend. You can skip optional type generation and start the app in step 5. Type generation requires an exported OpenAPI specification.
+
 ### 4. Generate Types (Optional)
 
 If you have a running FastAPI backend with an exported OpenAPI spec:

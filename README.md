@@ -102,6 +102,8 @@ EXPO_PUBLIC_API_URL=http://localhost:8000
 EXPO_PUBLIC_USE_MOCKS=false
 ```
 
+Copier and `.env.example` default `EXPO_PUBLIC_USE_MOCKS` to `true`. Only the exact value `true` selects the in-memory `mockItemsApi` for items and dashboard statistics. Set it to `false` and configure `EXPO_PUBLIC_API_URL` to use a running backend. An unset flag also selects the real API.
+
 The `fetchApi` wrapper in `src/api/client.ts` handles:
 - Bearer token authentication via `expo-secure-store`
 - Base URL configuration
@@ -185,7 +187,7 @@ Template variables:
 - `bundle_id` - App store identifier
 - `auth_enabled` / `auth_provider` - Authentication setup
 - `enable_eas` - Enable EAS build profiles and OTA updates (default: on)
-- `use_mocks` - Include mock data
+- `use_mocks` - Include mock data (sets `EXPO_PUBLIC_USE_MOCKS`, read by `src/config.ts` to switch `src/api/items.ts` between `mockItemsApi` and the real, `fetchApi`-backed implementation)
 
 ## Shipping & OTA Updates
 

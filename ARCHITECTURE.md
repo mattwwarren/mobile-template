@@ -27,15 +27,12 @@ Copier variables: identity (`project_name`/`project_slug`), `bundle_id`,
 `api_url`, `auth_enabled` → `auth_provider`
 (none/mock/ory/auth0/keycloak/cognito), `use_mocks`, `enable_eas`.
 
-> **Known gaps:** (1) Only `mock` and `ory` are implemented.
+> **Known gaps:** Only `mock` and `ory` are implemented.
 > `auth0`/`keycloak`/`cognito` are declared choices whose factory cases
 > resolve to an explicit `status: 'unconfigured'` provider
 > (`src/auth/providers/index.ts`) — selecting one renders a full-screen
 > error at the `app/index.tsx` entry gate rather than silently falling back
-> to mock or throwing an uncaught exception. (2) `use_mocks` sets
-> `EXPO_PUBLIC_USE_MOCKS` in `.env`, but nothing in `src/`/`app/` reads that variable — mock-vs-real API is
-> not an env switch; mocks are applied at the API-client level in tests
-> (`jest.mock`).
+> to mock or throwing an uncaught exception.
 
 ## Routing and auth gating (`app/`)
 
@@ -130,6 +127,8 @@ on push.
 > `mobile-template#6`.
 
 ## Mocks and testing
+
+Copier's `use_mocks` answer sets `EXPO_PUBLIC_USE_MOCKS` in the generated environment. `src/config.ts` exports `USE_MOCKS`, which is true only for the exact string `true`. `src/api/items.ts` selects the in-memory `mockItemsApi` when enabled and the `fetchApi` implementation otherwise.
 
 **No MSW** — React Native has no service workers, so mocking happens at the
 API-client boundary instead of the network layer:
