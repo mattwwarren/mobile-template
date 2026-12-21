@@ -174,7 +174,9 @@ project generation keeps its best-effort setup behavior.
 The generated job resolves npm dependencies from scratch, then runs its local
 Expo dependency alignment check, Biome, TypeScript, and Jest with the
 repository coverage thresholds. A separate TypeScript file-list check requires
-`app/index.tsx` and `src/config.ts` to be in the checked scope. The production
+`app/index.tsx` and `src/config.ts` to be in the checked scope. Its default row
+also creates a project from the previous stable template tag, updates it from
+the current template, and compares the result with a fresh copy. The production
 job resolves dependencies in its own fresh copy, exports a nonempty iOS
 JavaScript bundle on Linux, then runs Expo prebuild and `assembleRelease` for
 Android. The release APK must be signed. A fresh Android API 36 Google APIs

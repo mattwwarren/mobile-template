@@ -129,7 +129,7 @@ describe('validate-template.yml workflow policy', () => {
       expect(destinationStep).toContain('"$project" >> "$GITHUB_ENV"')
       expect(copyStep).toContain("TEMPLATE_VALIDATE_STRICT: '1'")
       expect(copyStep).toContain(
-        'copier copy .templatized "$MOBILE_TEMPLATE_PROJECT" --trust --defaults'
+        'copier copy "$TEMPLATE_REPO" "$MOBILE_TEMPLATE_PROJECT" --vcs-ref=HEAD --trust --defaults'
       )
       expect(copyStep).toContain(workflowExpression('matrix.config.args'))
       expect(generatedJob.match(/TEMPLATE_VALIDATE_STRICT/g)).toHaveLength(1)

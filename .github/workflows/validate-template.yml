@@ -18,19 +18,31 @@ jobs:
       matrix:
         config:
           - name: default
+            project_name: Test App
+            project_slug: test-app
+            auth_enabled: false
             args: '--data project_name="Test App"'
+            bundle_id: com.example.testapp
             expected_slug: test-app
             expected_bundle_id: com.example.testapp
             eas_enabled: 'true'
             expected_screen: 'Sign in to continue'
           - name: auth-enabled
+            project_name: Auth App
+            project_slug: auth-app
+            auth_enabled: true
             args: '--data project_name="Auth App" --data project_slug=auth-app --data bundle_id=com.example.authapp --data auth_enabled=true --data auth_provider=mock'
+            bundle_id: com.example.authapp
             expected_slug: auth-app
             expected_bundle_id: com.example.authapp
             eas_enabled: 'true'
             expected_screen: 'Sign in to continue'
           - name: eas-disabled
+            project_name: No EAS App
+            project_slug: no-eas-app
+            auth_enabled: false
             args: '--data project_name="No EAS App" --data project_slug=no-eas-app --data bundle_id=com.example.noeasapp --data enable_eas=false'
+            bundle_id: com.example.noeasapp
             expected_slug: no-eas-app
             expected_bundle_id: com.example.noeasapp
             eas_enabled: 'false'
@@ -54,13 +66,91 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install Copier
-        run: python -m pip install copier
+        run: python -m pip install copier pyyaml
       - name: Templatize
         run: bash scripts/templatize.sh
       - name: Verify templatize.sh jinja output
         run: |
           grep -F '"bundleIdentifier": "{{ bundle_id }}"' .templatized/app.json.jinja
           grep -F '"package": "{{ bundle_id }}"' .templatized/app.json.jinja
+      - name: Verify answers template is preserved
+        run: cmp -- '{{_copier_conf.answers_file}}.jinja' '.templatized/{{_copier_conf.answers_file}}.jinja'
+      - name: Prepare versioned local template history
+        shell: bash
+        env:
+          CONFIG_NAME: ${{ matrix.config.name }}
+        run: |
+          set -euo pipefail
+
+          TEMPLATE_REPO="$RUNNER_TEMP/copier-template-history"
+          mkdir -p "$TEMPLATE_REPO"
+          git -C "$TEMPLATE_REPO" init --quiet
+          git -C "$TEMPLATE_REPO" config user.name "Template validation"
+          git -C "$TEMPLATE_REPO" config user.email "template-validation@example.invalid"
+
+          if [[ "$CONFIG_NAME" == default ]]; then
+            # Keep checkout and the tracked-files gate adjacent; expand shallow history here.
+            if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+              git fetch --unshallow --tags origin
+            else
+              git fetch --tags origin
+            fi
+
+            previous_tag=""
+            release_tag=""
+            if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+              release_tag="$GITHUB_REF_NAME"
+            fi
+            while IFS= read -r tag; do
+              [[ "$tag" =~ ^v?[0-9]+[.][0-9]+[.][0-9]+$ ]] || continue
+              if [[ -n "$release_tag" && "$tag" == "$release_tag" ]]; then
+                continue
+              fi
+              previous_tag="$tag"
+              break
+            done < <(git tag --list | sort -V -r)
+
+            if [[ -n "$previous_tag" ]]; then
+              echo "Using previous stable version tag: $previous_tag"
+              baseline_root="$RUNNER_TEMP/copier-previous-tag"
+              mkdir -p "$baseline_root"
+              git archive "$previous_tag" | tar -x -C "$baseline_root"
+
+              if [[ -f "$baseline_root/app.json.jinja" ]]; then
+                baseline_source="$baseline_root"
+              else
+                bash "$baseline_root/scripts/templatize.sh" "$baseline_root/.templatized"
+                baseline_source="$baseline_root/.templatized"
+              fi
+              if [[ ! -f "$baseline_source/{{_copier_conf.answers_file}}.jinja" ]]; then
+                echo "Previous tag $previous_tag has no Copier answers template" >&2
+                exit 1
+              fi
+            else
+              previous_tag="v0.0.1"
+              echo "No previous stable version tag found; bootstrapping update test from $previous_tag"
+              baseline_source="$RUNNER_TEMP/copier-bootstrap-template"
+              mkdir -p "$baseline_source"
+              rsync -a --delete --exclude='.git' .templatized/ "$baseline_source/"
+              if [[ -f "$baseline_source/README.md.jinja" ]]; then
+                readme_template="$baseline_source/README.md.jinja"
+              else
+                readme_template="$baseline_source/README.md"
+              fi
+              printf '\n<!-- bootstrap baseline %s -->\n' "$GITHUB_SHA" >> "$readme_template"
+            fi
+
+            rsync -a --delete --exclude='.git' "$baseline_source/" "$TEMPLATE_REPO/"
+            git -C "$TEMPLATE_REPO" add --all
+            git -C "$TEMPLATE_REPO" commit --quiet -m "Template baseline $previous_tag"
+            git -C "$TEMPLATE_REPO" tag "$previous_tag"
+            printf 'PREVIOUS_TAG=%s\n' "$previous_tag" >> "$GITHUB_ENV"
+          fi
+
+          rsync -a --delete --exclude='.git' .templatized/ "$TEMPLATE_REPO/"
+          git -C "$TEMPLATE_REPO" add --all
+          git -C "$TEMPLATE_REPO" commit --quiet --allow-empty -m "Current template $GITHUB_SHA"
+          printf 'TEMPLATE_REPO=%s\n' "$TEMPLATE_REPO" >> "$GITHUB_ENV"
       - name: Create clean destination
         shell: bash
         run: |
@@ -77,7 +167,126 @@ jobs:
           TEMPLATE_VALIDATE_STRICT: '1'
         run: |
           set -euo pipefail
-          copier copy .templatized "$MOBILE_TEMPLATE_PROJECT" --trust --defaults ${{ matrix.config.args }}
+          copier copy "$TEMPLATE_REPO" "$MOBILE_TEMPLATE_PROJECT" --vcs-ref=HEAD --trust --defaults ${{ matrix.config.args }}
+      - name: Verify generated Copier answers
+        env:
+          PROJECT_NAME: ${{ matrix.config.project_name }}
+          PROJECT_SLUG: ${{ matrix.config.project_slug }}
+          BUNDLE_ID: ${{ matrix.config.bundle_id }}
+          AUTH_ENABLED: ${{ matrix.config.auth_enabled }}
+          EAS_ENABLED: ${{ matrix.config.eas_enabled }}
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          from pathlib import Path
+
+          import yaml
+
+          repo = Path(os.environ["TEMPLATE_REPO"]).resolve()
+          answers_path = Path(os.environ["MOBILE_TEMPLATE_PROJECT"]) / ".copier-answers.yml"
+          if not answers_path.is_file():
+              raise SystemExit(f"Copier answers file missing: {answers_path}")
+          answers = yaml.safe_load(answers_path.read_text())
+          expected_commit = subprocess.run(
+              ["git", "-C", str(repo), "describe", "--tags", "--always", "HEAD"],
+              check=True,
+              capture_output=True,
+              text=True,
+          ).stdout.strip()
+          expected = {
+              "_src_path": str(repo),
+              "_commit": expected_commit,
+              "project_name": os.environ["PROJECT_NAME"],
+              "project_slug": os.environ["PROJECT_SLUG"],
+              "description": "A React Native mobile application",
+              "bundle_id": os.environ["BUNDLE_ID"],
+              "api_url": "http://localhost:8000",
+              "auth_enabled": os.environ["AUTH_ENABLED"].lower() == "true",
+              "use_mocks": True,
+              "enable_eas": os.environ["EAS_ENABLED"].lower() == "true",
+          }
+          for key, value in expected.items():
+              if answers.get(key) != value:
+                  raise SystemExit(f"{key}: expected {value!r}, got {answers.get(key)!r}")
+              if isinstance(value, bool) and type(answers.get(key)) is not bool:
+                  raise SystemExit(f"{key} was not saved as a YAML boolean")
+          if expected["auth_enabled"]:
+              if answers.get("auth_provider") != "mock":
+                  raise SystemExit("enabled auth did not record auth_provider: mock")
+          elif answers.get("auth_provider") not in (None, "none"):
+              raise SystemExit("inactive auth provider should be omitted or retain its none default")
+          print(f"Verified Copier answers from {answers['_src_path']} at {answers['_commit']}")
+          PY
+      - name: Verify previous-tag Copier update
+        if: matrix.config.name == 'default'
+        shell: bash
+        run: |
+          set -euo pipefail
+          update_project="$(mktemp -d "$RUNNER_TEMP/mobile-template-update-${{ matrix.config.name }}.XXXXXX")"
+          copier copy "$TEMPLATE_REPO" "$update_project" --vcs-ref="$PREVIOUS_TAG" --trust --defaults ${{ matrix.config.args }}
+          printf 'MOBILE_TEMPLATE_UPDATE_PROJECT=%s\n' "$update_project" >> "$GITHUB_ENV"
+
+          git -C "$update_project" ls-files --error-unmatch .copier-answers.yml >/dev/null
+          if [[ -n "$(git -C "$update_project" status --porcelain --untracked-files=all)" ]]; then
+            echo "Previous-tag project is not clean before update" >&2
+            git -C "$update_project" status --short
+            exit 1
+          fi
+          TEMPLATE_REPO="$TEMPLATE_REPO" PREVIOUS_TAG="$PREVIOUS_TAG" MOBILE_TEMPLATE_UPDATE_PROJECT="$update_project" python - <<'PY'
+          import os
+          from pathlib import Path
+
+          import yaml
+
+          project = Path(os.environ["MOBILE_TEMPLATE_UPDATE_PROJECT"])
+          answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
+          if answers.get("_src_path") != str(Path(os.environ["TEMPLATE_REPO"]).resolve()):
+              raise SystemExit("previous-tag project recorded the wrong template source")
+          if answers.get("_commit") != os.environ["PREVIOUS_TAG"]:
+              raise SystemExit("previous-tag project did not record the selected tag")
+          PY
+
+          (cd "$update_project" && copier update --trust --defaults --vcs-ref=HEAD)
+
+          if [[ -n "$(git -C "$update_project" ls-files -u)" ]]; then
+            echo "copier update left unmerged index entries" >&2
+            exit 1
+          fi
+          rejection_files=$(find "$update_project" -path "$update_project/.git" -prune -o -path "$update_project/node_modules" -prune -o -type f \( -name '*.rej' -o -name '*.orig' \) -print)
+          if [[ -n "$rejection_files" ]]; then
+            printf 'copier update left rejection files:\n%s\n' "$rejection_files" >&2
+            exit 1
+          fi
+          set +e
+          grep -R -n -E --binary-files=without-match --exclude-dir=.git --exclude-dir=node_modules '^(<<<<<<< |=======$|>>>>>>> )' "$update_project"
+          conflict_status=$?
+          set -e
+          if [[ "$conflict_status" -eq 0 ]]; then
+            echo "copier update left conflict markers" >&2
+            exit 1
+          elif [[ "$conflict_status" -ne 1 ]]; then
+            exit "$conflict_status"
+          fi
+
+          cmp -- "$MOBILE_TEMPLATE_PROJECT/README.md" "$update_project/README.md"
+          cmp -- "$MOBILE_TEMPLATE_PROJECT/app.json" "$update_project/app.json"
+          cmp -- "$MOBILE_TEMPLATE_PROJECT/package.json" "$update_project/package.json"
+          cmp -- "$MOBILE_TEMPLATE_PROJECT/eas.json" "$update_project/eas.json"
+          MOBILE_TEMPLATE_PROJECT="$MOBILE_TEMPLATE_PROJECT" MOBILE_TEMPLATE_UPDATE_PROJECT="$update_project" python - <<'PY'
+          import os
+          from pathlib import Path
+
+          import yaml
+
+          fresh_project = Path(os.environ["MOBILE_TEMPLATE_PROJECT"])
+          updated_project = Path(os.environ["MOBILE_TEMPLATE_UPDATE_PROJECT"])
+          fresh = yaml.safe_load((fresh_project / ".copier-answers.yml").read_text())
+          updated = yaml.safe_load((updated_project / ".copier-answers.yml").read_text())
+          if fresh != updated:
+              raise SystemExit("updated answers do not match fresh HEAD answers")
+          print(f"Updated project answers match fresh HEAD at {updated['_commit']}")
+          PY
       - name: Verify generated project isolation
         shell: bash
         run: |
@@ -153,6 +362,15 @@ jobs:
           grep -Fx "$MOBILE_TEMPLATE_PROJECT/src/config.ts" "$type_files"
       - name: Test generated project with coverage
         run: cd "$MOBILE_TEMPLATE_PROJECT" && npm test -- --coverage
+      - name: Validate updated default project
+        if: matrix.config.name == 'default'
+        working-directory: ${{ env.MOBILE_TEMPLATE_UPDATE_PROJECT }}
+        run: |
+          npm install
+          npx expo install --check
+          npx biome check .
+          npx tsc --noEmit
+          npm test
 
   validate:
     needs: generated
