@@ -144,9 +144,64 @@ API-client boundary instead of the network layer:
 Jest (`jest-expo` preset — Vitest is not an option on RN) with Testing
 Library RN. `tests/integration/` holds contract tests: frozen
 URL/method/body assertions for every `itemsApi` method, and a
-type-generation scaffolding check. CI (`ci.yml`): Biome lint, `tsc
---noEmit`, Jest with coverage — the acceptance bar; there is no simulator
-gate.
+type-generation scaffolding check. CI (`ci.yml`) runs source Biome lint,
+TypeScript and Jest coverage gates. The reusable
+`.github/workflows/validate-template.yml` workflow checks what Copier
+produces, so source CI alone is not the generated-project acceptance bar.
+
+### Generated-project validation
+
+`validate-template.yml` runs on pull requests targeting `main`, as a weekly
+Expo drift check, and as a reusable workflow before template publication from
+`main`. It has two three-variant matrix jobs. The `generated` job runs project
+quality gates. The `validate` job waits for all generated checks and performs
+production export and boot checks on a second fresh copy. Its required check
+names remain `validate (default)`, `validate (auth-enabled)` and
+`validate (eas-disabled)`; branch protection must require all three. The
+production job runs even when the generated job fails and reports failure for
+that dependency, so a skipped required check cannot appear successful.
+
+Each matrix leg templatizes the event revision and copies it into a unique,
+empty directory under the runner's temporary directory. The default leg passes
+only the required project name, so Copier derives the slug and bundle ID. The
+other legs keep explicit answers for the authentication and EAS-disabled
+variants. The generated Git repository must have an initial commit and no
+remote. `TEMPLATE_VALIDATE_STRICT=1` is set only for Copier's setup task: it
+rejects inherited `node_modules` or `package-lock.json` and returns failure for
+missing setup inputs/tools or environment, npm and Git errors. Ordinary
+project generation keeps its best-effort setup behavior.
+
+The generated job resolves npm dependencies from scratch, then runs its local
+Expo dependency alignment check, Biome, TypeScript, and Jest with the
+repository coverage thresholds. A separate TypeScript file-list check requires
+`app/index.tsx` and `src/config.ts` to be in the checked scope. The production
+job resolves dependencies in its own fresh copy, exports a nonempty iOS
+JavaScript bundle on Linux, then runs Expo prebuild and `assembleRelease` for
+Android. The release APK must be signed. A fresh Android API 36 Google APIs
+x86_64 emulator requires KVM, wipes device data, launches the APK, and checks
+fresh accessibility dumps for the rendered package and expected screen text.
+With current clean-storage routing, all three variants must reach the sign-in
+screen. A broken generated bundle fails the iOS export; native build errors
+fail APK assembly; a launch crash or missing screen marker fails the bounded
+readiness probe. These gates keep template-only CI tooling outside generated
+projects.
+
+To reproduce setup locally, use Node 24, Python 3.12, Copier, Java 17 and the
+Android SDK. Run `bash scripts/templatize.sh`, create a new empty destination
+for each job, then set `TEMPLATE_VALIDATE_STRICT=1` for Copier:
+
+```bash
+copier copy .templatized "$DEST" --trust --defaults --data project_name="Test App"
+```
+
+Run the generated-project quality commands from the first copy. Use the second
+fresh copy for `npx expo export --platform ios`, Android prebuild and release
+assembly, then run the boot probe on a KVM-enabled Linux host. Keep each
+destination outside the checkout and do not add a Git remote.
+
+The iOS gate is a production JavaScript bundle export only. Native iOS
+compilation and an iOS simulator launch remain untested because the workflow
+runs on Linux.
 
 ## Deployment / release
 

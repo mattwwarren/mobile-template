@@ -5,6 +5,10 @@ describe('validate-template.yml workflow policy', () => {
   const projectRoot = join(__dirname, '../..')
   const workflowPath = join(projectRoot, '.github/workflows/validate-template.yml')
   const workflowText = readFileSync(workflowPath, 'utf-8')
+  const workflowJob = (name: string): string =>
+    workflowText.split(`\n  ${name}:\n`)[1]?.split(/\n {2}[a-z][a-z0-9_-]*:\n/)[0] ?? ''
+  const generatedJob = workflowJob('generated')
+  const validateJob = workflowJob('validate')
   const publishWorkflowText = readFileSync(
     join(projectRoot, '.github/workflows/publish-template.yml'),
     'utf-8'
@@ -19,58 +23,223 @@ describe('validate-template.yml workflow policy', () => {
     return match?.[1] ?? ''
   }
 
+  const workflowExpression = (expression: string): string =>
+    ['$', '{{ ', expression, ' }}'].join('')
+
+  const stepIn = (job: string, name: string): string => {
+    const start = job.indexOf(`      - name: ${name}`)
+    if (start < 0) return ''
+    const nextStep = job.indexOf('\n      - ', start + 1)
+    return job.slice(start, nextStep < 0 ? undefined : nextStep)
+  }
+
+  const generatedStep = (name: string): string => stepIn(generatedJob, name)
+  const validationStep = (name: string): string => stepIn(validateJob, name)
+
   describe('Scheduled drift check', () => {
     it('has a schedule: trigger block', () => {
-      expect(workflowText).toMatch(/schedule:/)
+      expect(workflowTriggers(workflowText)).toMatch(/^ {2}schedule:/m)
     })
 
     it('the schedule: block has a cron: entry', () => {
-      const scheduleMatch = workflowText.match(/schedule:\s*\n((?:\s+.*\n)+)/)
+      const scheduleMatch = workflowTriggers(workflowText).match(/^ {2}schedule:\n((?: {4}.*\n)+)/m)
       expect(scheduleMatch).not.toBeNull()
       expect(scheduleMatch?.[1]).toMatch(/cron:\s*['"].+['"]/)
     })
   })
 
-  describe('Expo dependency drift gate', () => {
-    it('runs `expo install --check` in at least one step', () => {
-      expect(workflowText).toMatch(/run:\s*.*expo install --check/)
-    })
-  })
-
   describe('Tracked cw session files gate', () => {
     it('runs on pull requests targeting main', () => {
-      expect(workflowText).toMatch(/^[ \t]{2}pull_request:\n[ \t]{4}branches: \[main\]$/m)
+      const triggers = workflowTriggers(workflowText)
+      expect(triggers).toMatch(/^ {2}pull_request:\n {4}branches: \[main\]$/m)
     })
 
     it('rejects tracked session files after checkout and before tool setup', () => {
-      const checkoutStep = '      - uses: actions/checkout@v7'
-      const checkoutIndex = workflowText.indexOf(checkoutStep)
-      const trackedStepIndex = workflowText.indexOf('      - name: Reject tracked cw session files')
-      const toolSetupIndex = workflowText.indexOf('      - uses: actions/setup-node@v7')
-      const nextStepIndex = workflowText.indexOf('\n      - ', trackedStepIndex + 1)
-      const trackedStep =
-        trackedStepIndex < 0
-          ? ''
-          : workflowText.slice(trackedStepIndex, nextStepIndex < 0 ? undefined : nextStepIndex)
+      for (const job of [generatedJob, validateJob]) {
+        const checkoutStep = '      - uses: actions/checkout@v7'
+        const checkoutIndex = job.indexOf(checkoutStep)
+        const trackedStepIndex = job.indexOf('      - name: Reject tracked cw session files')
+        const toolSetupIndex = job.indexOf('      - uses: actions/setup-node@v7')
+        const nextStepIndex = job.indexOf('\n      - ', trackedStepIndex + 1)
+        const trackedStep =
+          trackedStepIndex < 0
+            ? ''
+            : job.slice(trackedStepIndex, nextStepIndex < 0 ? undefined : nextStepIndex)
 
-      expect(checkoutIndex).toBeGreaterThanOrEqual(0)
-      expect(trackedStepIndex).toBeGreaterThan(checkoutIndex)
-      expect(workflowText.slice(checkoutIndex + checkoutStep.length, trackedStepIndex)).toBe('\n')
-      expect(toolSetupIndex).toBeGreaterThan(trackedStepIndex)
-      expect(trackedStep).toMatch(/^[ \t]{6}- name: Reject tracked cw session files$/m)
-      expect(trackedStep).toMatch(/^[ \t]+shell: bash[ \t]*$/m)
-      expect(trackedStep).toMatch(/^[ \t]+set -e[ \t]*$/m)
-      expect(trackedStep).toMatch(
-        /^[ \t]+tracked=\$\(git ls-files --cached -- '\.claude\/cw-context\.json\*'\)[ \t]*$/m
+        expect(checkoutIndex).toBeGreaterThanOrEqual(0)
+        expect(trackedStepIndex).toBeGreaterThan(checkoutIndex)
+        expect(job.slice(checkoutIndex + checkoutStep.length, trackedStepIndex)).toBe('\n')
+        expect(toolSetupIndex).toBeGreaterThan(trackedStepIndex)
+        expect(trackedStep).toMatch(/^[ \t]{6}- name: Reject tracked cw session files$/m)
+        expect(trackedStep).toMatch(/^[ \t]+shell: bash[ \t]*$/m)
+        expect(trackedStep).toMatch(/^[ \t]+set -e[ \t]*$/m)
+        expect(trackedStep).toMatch(
+          /^[ \t]+tracked=\$\(git ls-files --cached -- '\.claude\/cw-context\.json\*'\)[ \t]*$/m
+        )
+        const nonEmptyBranch = trackedStep.match(
+          /^[ \t]+if \[ -n "\$tracked" \]; then\n([\s\S]*?)^[ \t]+fi[ \t]*$/m
+        )
+        expect(nonEmptyBranch).not.toBeNull()
+        expect(nonEmptyBranch?.[1]).toContain('printf \'%s\\n\' "$tracked"')
+        expect(nonEmptyBranch?.[1]).toContain('git rm --cached')
+        expect(nonEmptyBranch?.[1]).toMatch(/^[ \t]+exit 1[ \t]*$/m)
+        expect(trackedStep).not.toMatch(/^[ \t]+continue-on-error:/m)
+      }
+    })
+  })
+
+  describe('Generated project matrix and isolation', () => {
+    it('runs all three named variants independently', () => {
+      for (const job of [generatedJob, validateJob]) {
+        expect(job).toMatch(/^ {6}fail-fast: false$/m)
+        for (const name of ['default', 'auth-enabled', 'eas-disabled']) {
+          expect(job).toMatch(new RegExp(`^          - name: ${name}$`, 'm'))
+        }
+      }
+    })
+
+    it('lets Copier derive only default project identity answers', () => {
+      const defaultRow =
+        generatedJob.split('- name: default')[1]?.split('\n          - name:')[0] ?? ''
+      expect(defaultRow).toContain('args: \'--data project_name="Test App"\'')
+      expect(defaultRow).not.toContain('--data project_slug=')
+      expect(defaultRow).not.toContain('--data bundle_id=')
+      expect(defaultRow).toContain('expected_slug: test-app')
+      expect(defaultRow).toContain('expected_bundle_id: com.example.testapp')
+      for (const job of [generatedJob, validateJob]) {
+        expect(job).toContain('--data project_name="Auth App"')
+        expect(job).toContain('--data project_slug=auth-app')
+        expect(job).toContain('--data bundle_id=com.example.authapp')
+        expect(job).toContain('--data auth_enabled=true --data auth_provider=mock')
+        expect(job).toContain('--data project_name="No EAS App"')
+        expect(job).toContain('--data project_slug=no-eas-app')
+        expect(job).toContain('--data bundle_id=com.example.noeasapp')
+        expect(job).toContain('--data enable_eas=false')
+      }
+    })
+
+    it('creates one fresh destination outside the checkout and uses strict Copier setup', () => {
+      const destinationStep = generatedStep('Create clean destination')
+      const copyStep = generatedStep(
+        `Generate project (${workflowExpression('matrix.config.name')})`
       )
-      const nonEmptyBranch = trackedStep.match(
-        /^[ \t]+if \[ -n "\$tracked" \]; then\n([\s\S]*?)^[ \t]+fi[ \t]*$/m
+      expect(destinationStep).toContain('mktemp -d "$RUNNER_TEMP/mobile-template-')
+      expect(destinationStep).toContain(`${workflowExpression('matrix.config.name')}.XXXXXX"`)
+      expect(destinationStep).toContain("printf 'MOBILE_TEMPLATE_PROJECT=%s")
+      expect(destinationStep).toContain('"$project" >> "$GITHUB_ENV"')
+      expect(copyStep).toContain("TEMPLATE_VALIDATE_STRICT: '1'")
+      expect(copyStep).toContain(
+        'copier copy .templatized "$MOBILE_TEMPLATE_PROJECT" --trust --defaults'
       )
-      expect(nonEmptyBranch).not.toBeNull()
-      expect(nonEmptyBranch?.[1]).toContain('printf \'%s\\n\' "$tracked"')
-      expect(nonEmptyBranch?.[1]).toContain('git rm --cached')
-      expect(nonEmptyBranch?.[1]).toMatch(/^[ \t]+exit 1[ \t]*$/m)
-      expect(trackedStep).not.toMatch(/^[ \t]+continue-on-error:/m)
+      expect(copyStep).toContain(workflowExpression('matrix.config.args'))
+      expect(generatedJob.match(/TEMPLATE_VALIDATE_STRICT/g)).toHaveLength(1)
+      expect(generatedJob).not.toMatch(/^\s+run: npm install$/m)
+      expect(validateJob).toContain('needs: generated')
+      const productionCopyStep = validationStep(
+        `Generate project for production boot (${workflowExpression('matrix.config.name')})`
+      )
+      expect(productionCopyStep).toContain("TEMPLATE_VALIDATE_STRICT: '1'")
+      expect(validateJob.match(/TEMPLATE_VALIDATE_STRICT/g)).toHaveLength(1)
+    })
+
+    it('keeps required production boot checks in their own job with a fresh project', () => {
+      expect(validateJob).toMatch(/^ {4}needs: generated$/m)
+      expect(validateJob).toContain(`if: ${workflowExpression('always()')}`)
+      expect(validateJob).toContain(`name: validate (${workflowExpression('matrix.config.name')})`)
+      const dependencyGate = validationStep('Require generated quality gates to pass')
+      expect(dependencyGate).toContain(
+        `if: ${workflowExpression("needs.generated.result != 'success'")}`
+      )
+      expect(dependencyGate).toContain('exit 1')
+      const destinationStep = validationStep('Create clean production destination')
+      const isolationStep = validationStep('Verify production project isolation')
+      expect(destinationStep).toContain('mktemp -d "$RUNNER_TEMP/mobile-template-boot-')
+      expect(destinationStep).toContain("printf 'MOBILE_TEMPLATE_PROJECT=%s")
+      expect(destinationStep).toContain('"$project" >> "$GITHUB_ENV"')
+      expect(isolationStep).toContain('cmp -s .env.example .env')
+      expect(isolationStep).toContain('test -s package-lock.json')
+      expect(isolationStep).toContain('remote_output="$(git -C "$MOBILE_TEMPLATE_PROJECT" remote)"')
+      expect(isolationStep).toContain('if [ -n "$remote_output" ]; then')
+    })
+
+    it('checks installed local tools, Git root, commit and empty remotes', () => {
+      const isolationStep = generatedStep('Verify generated project isolation')
+      expect(isolationStep).toContain('cmp -s .env.example .env')
+      expect(isolationStep).toContain('test -s package-lock.json')
+      for (const binary of ['expo', 'biome', 'tsc', 'jest']) {
+        expect(isolationStep).toContain(`test -x node_modules/.bin/${binary}`)
+      }
+      expect(isolationStep).toContain('git_root="$(git -C "$MOBILE_TEMPLATE_PROJECT"')
+      expect(isolationStep).toContain('rev-parse --show-toplevel)"')
+      expect(isolationStep).toContain('git -C "$MOBILE_TEMPLATE_PROJECT" rev-parse --verify HEAD')
+      expect(isolationStep).toContain('remote_output="$(git -C "$MOBILE_TEMPLATE_PROJECT" remote)"')
+      expect(isolationStep).toContain('if [ -n "$remote_output" ]; then')
+    })
+
+    it('checks rendered slugs and bundle ids and preserves the remote command', () => {
+      const renderStep = generatedStep('Verify rendered slug and bundle id')
+      const remoteStep = generatedStep('Verify remote Copier command')
+      expect(renderStep).toContain('app.slug !== slug')
+      expect(renderStep).toContain('app.ios.bundleIdentifier !== bundleId')
+      expect(renderStep).toContain('app.android.package !== bundleId')
+      expect(renderStep).toContain('MOBILE_TEMPLATE_PACKAGE_ID=%s')
+      expect(remoteStep).toContain('"$MOBILE_TEMPLATE_PROJECT/README.md"')
+      expect(remoteStep).toContain(remoteCopierCommand)
+      expect(workflowText).toContain(remoteCopierCommand)
+    })
+  })
+
+  describe('Generated quality and production gates', () => {
+    it('runs local Expo, Biome, TypeScript and Jest coverage gates without reinstalling', () => {
+      expect(generatedStep('Check Expo dependency alignment')).toContain(
+        './node_modules/.bin/expo install --check'
+      )
+      expect(generatedStep('Lint generated project')).toContain('npm run lint')
+      expect(generatedStep('Typecheck generated project')).toContain('npm run typecheck')
+      expect(generatedStep('Test generated project with coverage')).toContain(
+        'npm test -- --coverage'
+      )
+      const scopeStep = generatedStep('Verify generated TypeScript scope')
+      expect(scopeStep).toContain('./node_modules/.bin/tsc --listFilesOnly')
+      expect(scopeStep).toContain('$MOBILE_TEMPLATE_PROJECT/app/index.tsx')
+      expect(scopeStep).toContain('$MOBILE_TEMPLATE_PROJECT/src/config.ts')
+      expect(generatedJob).not.toMatch(/^\s+run: npm install$/m)
+      expect(generatedJob).not.toMatch(/^\s+continue-on-error:/m)
+    })
+
+    it('exports a nonempty iOS production JavaScript bundle in every matrix row', () => {
+      const exportStep = validationStep('Export production iOS bundle')
+      expect(exportStep).toContain('./node_modules/.bin/expo export --platform ios')
+      expect(exportStep).toContain("-name '*.js'")
+      expect(exportStep).toContain('-size +0c')
+      expect(exportStep).not.toMatch(/^\s+if:/m)
+    })
+
+    it('builds a signed Android release using generated Expo native files', () => {
+      const sdkStep = validationStep('Install pinned Android image and require KVM')
+      const buildStep = validationStep('Build Android release APK')
+      expect(sdkStep).toContain('test -c /dev/kvm')
+      expect(sdkStep).toContain('emulator -accel-check')
+      expect(sdkStep).toContain('system-images;android-36;google_apis;x86_64')
+      expect(buildStep).toContain('expo prebuild --platform android --no-install')
+      expect(buildStep).toContain('assembleRelease')
+      expect(buildStep).toContain('app-release.apk')
+      expect(buildStep).toContain('apksigner')
+    })
+
+    it('boots a clean emulator and bounds package-scoped entry-screen readiness', () => {
+      const bootStep = validationStep('Boot Android release app and verify entry screen')
+      expect(bootStep).toContain('-wipe-data')
+      expect(bootStep).toContain('timeout 30s adb -s "$serial" wait-for-device')
+      expect(bootStep).toContain('boot_deadline=$((SECONDS + 180))')
+      expect(bootStep).toContain('app_deadline=$((SECONDS + 120))')
+      expect(bootStep).toContain('adb -s "$serial" install "$apk"')
+      expect(bootStep).toContain('shell monkey -p "$MOBILE_TEMPLATE_PACKAGE_ID" 1')
+      expect(bootStep).toContain('node.attrib.get("package") == expected_package')
+      expect(bootStep).toContain('expected_marker in (')
+      expect(validateJob).toContain("expected_screen: 'Sign in to continue'")
+      expect(bootStep).toContain("grep -F 'FATAL EXCEPTION'")
+      expect(bootStep).toContain('trap finish EXIT')
     })
   })
 
@@ -79,29 +248,28 @@ describe('validate-template.yml workflow policy', () => {
     const publishJob = publishWorkflowText.split('\n  publish:\n')[1] ?? ''
 
     it('publishes from main pushes and retains manual dispatch', () => {
-      expect(publishTriggers).toMatch(/^  push:\n    branches: \[main\]$/m)
-      expect(publishTriggers).toMatch(/^  workflow_dispatch:[ \t]*$/m)
-      expect(publishTriggers).not.toMatch(/^  release:/m)
+      expect(publishTriggers).toMatch(/^ {2}push:\n {4}branches: \[main\]$/m)
+      expect(publishTriggers).toMatch(/^ {2}workflow_dispatch:[ \t]*$/m)
+      expect(publishTriggers).not.toMatch(/^ {2}release:/m)
     })
 
     it('calls source CI and generation validation before publishing', () => {
-      expect(workflowTriggers(ciWorkflowText)).toMatch(/^  workflow_call:[ \t]*$/m)
+      expect(workflowTriggers(ciWorkflowText)).toMatch(/^ {2}workflow_call:[ \t]*$/m)
+      expect(publishWorkflowText).toContain('  ci:\n    uses: ./.github/workflows/ci.yml\n')
       expect(publishWorkflowText).toContain(
-        '  ci:\n    uses: ./.github/workflows/ci.yml\n    permissions:\n      contents: read'
+        '  validate:\n    uses: ./.github/workflows/validate-template.yml\n'
       )
-      expect(publishWorkflowText).toContain(
-        '  validate:\n    uses: ./.github/workflows/validate-template.yml\n    permissions:\n      contents: read'
-      )
-      expect(publishJob).toMatch(/^    needs: \[ci, validate\]$/m)
-      expect(publishJob).toMatch(/^    if: github\.ref == 'refs\/heads\/main'$/m)
-      expect(publishJob).toMatch(/^      group: copier-publisher$/m)
-      expect(publishJob).toContain('ref: ${{ github.sha }}')
+      expect(publishWorkflowText).toContain('    permissions:\n      contents: read')
+      expect(publishJob).toMatch(/^ {4}needs: \[ci, validate\]$/m)
+      expect(publishJob).toMatch(/^ {4}if: github\.ref == 'refs\/heads\/main'$/m)
+      expect(publishJob).toMatch(/^ {6}group: copier-publisher$/m)
+      expect(publishJob).toContain(`ref: ${workflowExpression('github.sha')}`)
     })
 
     it('keeps write access and publisher identity local to the copier writer', () => {
-      expect(publishJob).toMatch(/^      contents: write$/m)
+      expect(publishJob).toMatch(/^ {6}contents: write$/m)
       expect(publishJob).toContain('working-directory: .templatized')
-      expect(publishJob).toContain('GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}')
+      expect(publishJob).toContain(`GH_TOKEN: ${workflowExpression('secrets.GITHUB_TOKEN')}`)
       expect(publishJob).toContain('git config user.name "github-actions[bot]"')
       expect(publishJob).toContain(
         'git config user.email "41898282+github-actions[bot]@users.noreply.github.com"'
@@ -118,17 +286,19 @@ describe('validate-template.yml workflow policy', () => {
     it('documents the literal remote Copier command', () => {
       expect(readmeText).toContain(remoteCopierCommand)
       expect(workflowText).toContain(remoteCopierCommand)
-      expect(workflowText).toContain('/tmp/test-project/README.md')
+      expect(generatedStep('Verify remote Copier command')).toContain(
+        '"$MOBILE_TEMPLATE_PROJECT/README.md"'
+      )
     })
   })
 
   describe('Validation workflow triggers', () => {
-    it('keeps PR and weekly checks callable without a second main push matrix', () => {
+    it('keeps PRs targeting main, weekly checks and reusable calls without a main push matrix', () => {
       const triggers = workflowTriggers(workflowText)
-      expect(triggers).not.toMatch(/^  push:/m)
-      expect(triggers).toMatch(/^  pull_request:\n    branches: \[main\]$/m)
-      expect(triggers).toMatch(/^  workflow_call:[ \t]*$/m)
-      expect(triggers).toMatch(/^  schedule:/m)
+      expect(triggers).toMatch(/^ {2}pull_request:\n {4}branches: \[main\]$/m)
+      expect(triggers).not.toMatch(/^ {2}push:/m)
+      expect(triggers).toMatch(/^ {2}workflow_call:[ \t]*$/m)
+      expect(triggers).toMatch(/^ {2}schedule:/m)
     })
   })
 })
