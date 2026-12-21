@@ -58,15 +58,23 @@ EXCLUDE_PATTERNS=(
     "ios"
     "android"
     ".templatized"
+    # Excluded by design (ARCHITECTURE.md invariant 8): generated projects
+    # resolve dependencies fresh from the registry rather than carrying a
+    # frozen lockfile.
     "package-lock.json"
     "coverage"
     ".DS_Store"
     "*.log"
     ".claude/cw-context.json*"
+    ".claude/review-verdict.*"
     # Template infrastructure files (not for generated projects)
     "scripts/templatize.sh"
     ".github/workflows/publish-template.yml"
     ".github/workflows/validate-template.yml"
+    # Policy test for the excluded validate-template.yml above: it asserts on
+    # that file directly, so it can only run (and only makes sense) in this
+    # template repo, not in a generated project that never receives the file.
+    "tests/policy/validate-template-workflow.test.ts"
     # Phase completion files
     "phase-*-complete.md"
 )
@@ -106,6 +114,8 @@ if [[ -f "${OUTPUT_DIR}/app.json" ]]; then
     sed -i "s/\"Mobile Template\"/\"${SED_NAME}\"/g" "${OUTPUT_DIR}/app.json"
     sed -i "s/\"slug\": \"mobile-template\"/\"slug\": \"${SED_SLUG}\"/g" "${OUTPUT_DIR}/app.json"
     sed -i "s/\"scheme\": \"mobile-template\"/\"scheme\": \"${SED_SLUG}\"/g" "${OUTPUT_DIR}/app.json"
+    sed -i "s/\"bundleIdentifier\": \"com.example.mobiletemplate\"/\"bundleIdentifier\": \"${SED_BUNDLE_ID}\"/g" "${OUTPUT_DIR}/app.json"
+    sed -i "s/\"package\": \"com.example.mobiletemplate\"/\"package\": \"${SED_BUNDLE_ID}\"/g" "${OUTPUT_DIR}/app.json"
     mv "${OUTPUT_DIR}/app.json" "${OUTPUT_DIR}/app.json.jinja"
     echo "  Templated: app.json -> app.json.jinja"
 fi
@@ -116,6 +126,13 @@ if [[ -f "${OUTPUT_DIR}/.env.example" ]]; then
     sed -i "s|EXPO_PUBLIC_USE_MOCKS=true|EXPO_PUBLIC_USE_MOCKS={{ 'true' if use_mocks else 'false' }}|g" "${OUTPUT_DIR}/.env.example"
     mv "${OUTPUT_DIR}/.env.example" "${OUTPUT_DIR}/.env.example.jinja"
     echo "  Templated: .env.example -> .env.example.jinja"
+fi
+
+# .claude/commands/ship-it.md -> ship-it.md.jinja (keeps generated projects' ship-it self-referential)
+if [[ -f "${OUTPUT_DIR}/.claude/commands/ship-it.md" ]]; then
+    sed -i "s/mobile-template/${SED_SLUG}/g" "${OUTPUT_DIR}/.claude/commands/ship-it.md"
+    mv "${OUTPUT_DIR}/.claude/commands/ship-it.md" "${OUTPUT_DIR}/.claude/commands/ship-it.md.jinja"
+    echo "  Templated: .claude/commands/ship-it.md -> .claude/commands/ship-it.md.jinja"
 fi
 
 # Step 3: Replace references in TSX files with placeholders

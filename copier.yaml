@@ -6,6 +6,7 @@ _exclude:
   # Template-maintainer tooling config (cw / auto-dev tracker pin), not for generated projects
   - ".claude/project-config.yaml"
   - ".claude/cw-context.json*"
+  - ".claude/review-verdict.*"
   - "scripts/templatize.sh"
   - ".git"
   - ".git/**"
@@ -19,6 +20,9 @@ _exclude:
   - "ios/**"
   - "android"
   - "android/**"
+  # Excluded by design (ARCHITECTURE.md invariant 8): generated projects
+  # resolve dependencies fresh from the registry rather than carrying a
+  # frozen lockfile.
   - "package-lock.json"
   - ".github/workflows/publish-template.yml"
 
