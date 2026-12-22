@@ -1,9 +1,30 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-// Shell no-op fallbacks that swallow a failure (`|| true`, `|| :`, `|| exit 0`,
-// `|| return 0`). `|| continue` and JavaScript `||` inside `node -e` stay allowed.
-const ERROR_SUPPRESSION = /\|\|\s*(?:true|:|exit\s+0|return\s+0)(?=\s*(?:$|;|\)|&&|\|\||#))/m
+// Returns the fragments of a workflow step that can hide a failing command:
+// any shell `||` except `|| continue`, a `; true` / `; :` no-op statement,
+// and a pipe in a step that runs without pipefail. Quoted strings are removed
+// first, so JavaScript `||` inside `node -e '...'` is not shell. GitHub runs
+// `shell: bash` steps with `-eo pipefail`; other run steps get only `-e`.
+function errorSuppression(step: string): string[] {
+  const shell = step
+    .split('\n')
+    .filter((line) => !/^\s*(?:- )?[a-z_-]+:\s*[|>][-+]?\s*$/.test(line))
+    .filter((line) => !/^\s*#/.test(line))
+    .join('\n')
+    .replace(/'[^'\n]*'/g, "''")
+    .replace(/"(?:[^"\\\n]|\\.)*"/g, '""')
+  const found: string[] = []
+  for (const match of shell.matchAll(/\|\|\s*(\S+)/g)) {
+    if (match[1] !== 'continue') found.push(match[0])
+  }
+  for (const match of shell.matchAll(/;\s*(?:(?:\/usr)?\/bin\/)?(?:true\b|:(?=\s|$|;))/gm)) {
+    found.push(match[0])
+  }
+  const pipefail = /^\s*shell:\s*bash\s*$/m.test(step) || /\bset\s+-[a-z]*o\s+pipefail\b/.test(step)
+  if (!pipefail && /(?<!\|)\|(?!\|)/.test(shell)) found.push('pipe without pipefail')
+  return found
+}
 
 describe('validate-template.yml workflow policy', () => {
   const projectRoot = join(__dirname, '../..')
@@ -273,7 +294,7 @@ describe('validate-template.yml workflow policy', () => {
         const step = generatedStep(name)
         expect(step).not.toBe('')
         expect(step).not.toMatch(/^\s+(?:- )?if:/m)
-        expect(step).not.toMatch(ERROR_SUPPRESSION)
+        expect(errorSuppression(step)).toEqual([])
         expect(step).not.toContain('set +e')
       }
       const conditionalSteps = generatedJob
@@ -302,7 +323,7 @@ describe('validate-template.yml workflow policy', () => {
       const allSteps = jobSteps(generatedJob)
       expect(allSteps).not.toEqual([])
       for (const step of allSteps) {
-        expect(step).not.toMatch(ERROR_SUPPRESSION)
+        expect(errorSuppression(step)).toEqual([])
         // Why: the update test captures grep's exit status, where 1 means no conflict markers.
         if (step.split('\n')[0] !== '      - name: Verify previous-tag Copier update') {
           expect(step).not.toContain('set +e')
@@ -377,13 +398,13 @@ describe('validate-template.yml workflow policy', () => {
       for (const step of guardedSteps) {
         expect(step).not.toBe('')
         expect(step).not.toMatch(/^\s+(?:- )?if:/m)
-        expect(step).not.toMatch(ERROR_SUPPRESSION)
+        expect(errorSuppression(step)).toEqual([])
         expect(step).not.toContain('set +e')
       }
       const allSteps = jobSteps(validateJob)
       expect(allSteps).not.toEqual([])
       for (const step of allSteps) {
-        expect(step).not.toMatch(ERROR_SUPPRESSION)
+        expect(errorSuppression(step)).toEqual([])
         expect(step.replace(cleanup, cleanup.replace(/^ +set \+e$/m, ''))).not.toContain('set +e')
       }
 
