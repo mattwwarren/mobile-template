@@ -117,7 +117,7 @@ def copy_env_file(strict_validation: bool = False) -> bool:
         log_success("Created .env from .env.example")
         log_warning("Edit .env to configure your API URL")
         return True
-    except OSError as exc:
+    except Exception as exc:
         log_error(f"Failed to copy .env.example: {exc}")
         return False
 
@@ -164,7 +164,7 @@ def run_npm_install(strict_validation: bool = False) -> bool:
             print(exc.stderr, file=sys.stderr)
         if not strict_validation:
             log_warning("You can manually install later with: npm install")
-    except OSError as exc:
+    except Exception as exc:
         log_error(f"Unexpected error during npm install: {exc}")
     return False
 
@@ -234,7 +234,7 @@ def init_git(strict_validation: bool = False) -> bool:
             print(exc.stdout, file=sys.stderr)
         if exc.stderr:
             print(exc.stderr, file=sys.stderr)
-    except (OSError, subprocess.SubprocessError) as exc:
+    except Exception as exc:
         log_error(f"Unexpected error during git init: {exc}")
     return False
 
