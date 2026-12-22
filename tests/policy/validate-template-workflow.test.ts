@@ -99,13 +99,15 @@ describe('validate-template.yml workflow policy', () => {
     })
 
     it('lets Copier derive only default project identity answers', () => {
-      const defaultRow =
-        generatedJob.split('- name: default')[1]?.split('\n          - name:')[0] ?? ''
-      expect(defaultRow).toContain('args: \'--data project_name="Test App"\'')
-      expect(defaultRow).not.toContain('--data project_slug=')
-      expect(defaultRow).not.toContain('--data bundle_id=')
-      expect(defaultRow).toContain('expected_slug: test-app')
-      expect(defaultRow).toContain('expected_bundle_id: com.example.testapp')
+      for (const job of [generatedJob, validateJob]) {
+        const defaultRow = job.split('- name: default')[1]?.split('\n          - name:')[0] ?? ''
+        expect(defaultRow).not.toBe('')
+        expect(defaultRow).toContain('args: \'--data project_name="Test App"\'')
+        expect(defaultRow).not.toContain('--data project_slug=')
+        expect(defaultRow).not.toContain('--data bundle_id=')
+        expect(defaultRow).toContain('expected_slug: test-app')
+        expect(defaultRow).toContain('expected_bundle_id: com.example.testapp')
+      }
       for (const job of [generatedJob, validateJob]) {
         expect(job).toContain('--data project_name="Auth App"')
         expect(job).toContain('--data project_slug=auth-app')
@@ -139,6 +141,12 @@ describe('validate-template.yml workflow policy', () => {
         `Generate project for production boot (${workflowExpression('matrix.config.name')})`
       )
       expect(productionCopyStep).toContain("TEMPLATE_VALIDATE_STRICT: '1'")
+      expect(productionCopyStep).toContain('set -euo pipefail')
+      expect(productionCopyStep).toContain(
+        'copier copy .templatized "$MOBILE_TEMPLATE_PROJECT" --trust --defaults'
+      )
+      expect(productionCopyStep).toContain(workflowExpression('matrix.config.args'))
+      expect(productionCopyStep).not.toMatch(/\|\||cp -r|rsync|\bcopier copy \.\s/)
       expect(validateJob.match(/TEMPLATE_VALIDATE_STRICT/g)).toHaveLength(1)
     })
 
