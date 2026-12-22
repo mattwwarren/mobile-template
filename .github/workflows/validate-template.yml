@@ -509,7 +509,7 @@ jobs:
           set -euo pipefail
           cd "$MOBILE_TEMPLATE_PROJECT"
           ./node_modules/.bin/expo prebuild --platform android --no-install --non-interactive
-          bash android/gradlew --no-daemon --stacktrace assembleRelease
+          (cd android && bash ./gradlew --no-daemon --stacktrace assembleRelease)
           apk="$MOBILE_TEMPLATE_PROJECT/android/app/build/outputs/apk/release/app-release.apk"
           test -s "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"

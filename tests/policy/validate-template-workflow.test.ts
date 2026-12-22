@@ -269,6 +269,8 @@ describe('validate-template.yml workflow policy', () => {
       expect(sdkStep).toContain('system-images;android-36;google_apis;x86_64')
       expect(buildStep).toContain('expo prebuild --platform android --no-install')
       expect(buildStep).toContain('assembleRelease')
+      expect(buildStep).toContain('cd android && bash ./gradlew')
+      expect(buildStep).not.toContain('bash android/gradlew')
       expect(buildStep).toContain('app-release.apk')
       expect(buildStep).toContain('apksigner')
     })
