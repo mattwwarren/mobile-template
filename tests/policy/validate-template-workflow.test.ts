@@ -236,7 +236,20 @@ describe('validate-template.yml workflow policy', () => {
       expect(scopeStep).toContain('./node_modules/.bin/tsc --listFilesOnly')
       expect(scopeStep).toContain('$MOBILE_TEMPLATE_PROJECT/app/index.tsx')
       expect(scopeStep).toContain('$MOBILE_TEMPLATE_PROJECT/src/config.ts')
-      expect(generatedJob).not.toMatch(/^\s+run: npm install$/m)
+      for (const name of [
+        'Check Expo dependency alignment',
+        'Lint generated project',
+        'Typecheck generated project',
+        'Test generated project with coverage',
+      ]) {
+        expect(generatedStep(name)).toContain('cd "$MOBILE_TEMPLATE_PROJECT" &&')
+      }
+      // The update-test project is the only place a second install is legitimate.
+      const reinstallingSteps = generatedJob
+        .split(/\n(?= {6}- )/)
+        .filter((step) => !step.startsWith('      - name: Validate updated default project'))
+        .filter((step) => /\bnpm\s+(?:install|i|ci)\b|\bnpx\s+expo\s+install\b/.test(step))
+      expect(reinstallingSteps).toEqual([])
       expect(generatedJob).not.toMatch(/^\s+continue-on-error:/m)
     })
 
@@ -274,6 +287,36 @@ describe('validate-template.yml workflow policy', () => {
       expect(bootStep).toContain("grep -F 'FATAL EXCEPTION'")
       expect(bootStep).toContain('trap finish EXIT')
     })
+
+    it('rejects error suppression and variant-specific bypass in production validation', () => {
+      expect(validateJob).not.toMatch(/^\s+continue-on-error:/m)
+
+      const bootStepName = 'Boot Android release app and verify entry screen'
+      const bootStep = validationStep(bootStepName)
+      const cleanup =
+        bootStep.match(/^ {10}finish\(\) \{\n[\s\S]*?^ {10}\}\n {10}trap finish EXIT$/m)?.[0] ?? ''
+      expect(cleanup).not.toBe('')
+      // Only the boot step's cleanup may disable errexit, to finish collecting diagnostics.
+      const guardedSteps = [
+        validationStep('Export production iOS bundle'),
+        validationStep('Build Android release APK'),
+        bootStep.replace(cleanup, cleanup.replace(/^ +set \+e$/m, '')),
+      ]
+      for (const step of guardedSteps) {
+        expect(step).not.toBe('')
+        expect(step).not.toMatch(/^\s+(?:- )?if:/m)
+        expect(step).not.toContain('|| true')
+        expect(step).not.toContain('set +e')
+      }
+
+      expect(validateJob).toContain(`if: ${workflowExpression('always()')}`)
+      const conditionalSteps = validateJob
+        .split(/\n(?= {6}- )/)
+        .slice(1)
+        .filter((step) => /^ {6}(?:- | {2})if:/m.test(step))
+        .map((step) => step.split('\n')[0])
+      expect(conditionalSteps).toEqual(['      - name: Require generated quality gates to pass'])
+    })
   })
 
   describe('Publication workflow policy', () => {
@@ -288,11 +331,12 @@ describe('validate-template.yml workflow policy', () => {
 
     it('calls source CI and generation validation before publishing', () => {
       expect(workflowTriggers(ciWorkflowText)).toMatch(/^ {2}workflow_call:[ \t]*$/m)
-      expect(publishWorkflowText).toContain('  ci:\n    uses: ./.github/workflows/ci.yml\n')
       expect(publishWorkflowText).toContain(
-        '  validate:\n    uses: ./.github/workflows/validate-template.yml\n'
+        '  ci:\n    uses: ./.github/workflows/ci.yml\n    permissions:\n      contents: read'
       )
-      expect(publishWorkflowText).toContain('    permissions:\n      contents: read')
+      expect(publishWorkflowText).toContain(
+        '  validate:\n    uses: ./.github/workflows/validate-template.yml\n    permissions:\n      contents: read'
+      )
       expect(publishJob).toMatch(/^ {4}needs: \[ci, validate\]$/m)
       expect(publishJob).toMatch(/^ {4}if: github\.ref == 'refs\/heads\/main'$/m)
       expect(publishJob).toMatch(/^ {6}group: copier-publisher$/m)
