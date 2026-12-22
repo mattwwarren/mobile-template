@@ -5,6 +5,7 @@ This script runs automatically after copier generates a new project.
 It handles initial setup tasks that would otherwise be manual.
 """
 
+import os
 import re
 import shutil
 import subprocess
@@ -91,39 +92,67 @@ def replace_placeholders() -> None:
         log_success(f"Replaced placeholders in {replaced_count} files")
 
 
-def copy_env_file() -> None:
-    """Copy .env.example to .env if it doesn't exist."""
+def copy_env_file(strict_validation: bool = False) -> bool:
+    """Copy .env.example and report whether the environment was prepared."""
     log_step("Step 2/4: Environment Configuration")
 
     env_example = Path(".env.example")
     env_file = Path(".env")
 
     if not env_example.exists():
-        log_warning(".env.example not found - skipping")
-        return
+        if strict_validation:
+            log_error(".env.example not found - strict template validation requires it")
+        else:
+            log_warning(".env.example not found - skipping")
+        return False
 
     if env_file.exists():
-        log_warning(".env already exists - skipping copy")
-        return
+        if strict_validation:
+            log_error(
+                ".env already exists - strict template validation requires a fresh copy"
+            )
+        else:
+            log_warning(".env already exists - skipping copy")
+        return False
 
     try:
         shutil.copy2(env_example, env_file)
         log_success("Created .env from .env.example")
         log_warning("Edit .env to configure your API URL")
+        return True
     except Exception as exc:
         log_error(f"Failed to copy .env.example: {exc}")
+        return False
 
 
-def run_npm_install() -> None:
-    """Install dependencies using npm install."""
+def run_npm_install(strict_validation: bool = False) -> bool:
+    """Install dependencies; strict template validation rejects inherited state."""
     log_step("Step 3/4: Install Dependencies")
+
+    if strict_validation:
+        if not Path("package.json").is_file():
+            log_error("Strict template validation requires package.json")
+            return False
+        if Path("node_modules").exists():
+            log_error(
+                "Strict template validation requires a fresh node_modules directory"
+            )
+            return False
+        if Path("package-lock.json").exists():
+            log_error("Strict template validation requires a fresh package-lock.json")
+            return False
 
     npm_path = shutil.which("npm")
     if not npm_path:
-        log_warning("npm not found - skipping dependency installation")
-        log_warning("Install Node.js: https://nodejs.org/")
-        log_warning("Then run: npm install")
-        return
+        if strict_validation:
+            log_error(
+                "npm not found - strict template validation cannot install dependencies"
+            )
+        else:
+            log_warning("npm not found - skipping dependency installation")
+            log_warning("Install Node.js: https://nodejs.org/")
+            log_warning("Then run: npm install")
+        return False
 
     try:
         subprocess.run(
@@ -133,28 +162,43 @@ def run_npm_install() -> None:
             text=True,
         )
         log_success("Dependencies installed successfully")
+        return True
     except subprocess.CalledProcessError as exc:
         log_error(f"Failed to install dependencies: {exc}")
+        if exc.stdout:
+            print(exc.stdout, file=sys.stderr)
         if exc.stderr:
             print(exc.stderr, file=sys.stderr)
-        log_warning("You can manually install later with: npm install")
+        if not strict_validation:
+            log_warning("You can manually install later with: npm install")
     except Exception as exc:
         log_error(f"Unexpected error during npm install: {exc}")
+    return False
 
 
-def init_git() -> None:
-    """Initialize git repository if not already initialized."""
+def init_git(strict_validation: bool = False) -> bool:
+    """Initialize git repository; strict validation requires a fresh destination."""
     log_step("Step 4/4: Git Repository")
 
     git_dir = Path(".git")
     if git_dir.exists():
-        log_warning("Git repository already exists - skipping init")
-        return
+        if strict_validation:
+            log_error(
+                "Git repository already exists - strict validation requires a fresh destination"
+            )
+        else:
+            log_warning("Git repository already exists - skipping init")
+        return False
 
     git_path = shutil.which("git")
     if not git_path:
-        log_warning("git not found - skipping repository initialization")
-        return
+        if strict_validation:
+            log_error(
+                "git not found - strict template validation cannot initialize repository"
+            )
+        else:
+            log_warning("git not found - skipping repository initialization")
+        return False
 
     try:
         subprocess.run(
@@ -192,28 +236,37 @@ def init_git() -> None:
             text=True,
         )
         log_success("Created initial commit")
+        return True
     except subprocess.CalledProcessError as exc:
         log_error(f"Failed to initialize git: {exc}")
+        if exc.stdout:
+            print(exc.stdout, file=sys.stderr)
         if exc.stderr:
             print(exc.stderr, file=sys.stderr)
     except Exception as exc:
         log_error(f"Unexpected error during git init: {exc}")
+    return False
 
 
 def main() -> int:
     """Run all post-generation tasks.
 
-    Returns:
-        Always returns 0 - failures are informational, not critical
+    Ordinary generation keeps setup failures informational. The template CI
+    validation switch makes missing inputs, inherited install state, and setup
+    errors fail Copier so validation cannot pass on a partially prepared app.
     """
+    strict_validation = os.environ.get("TEMPLATE_VALIDATE_STRICT") == "1"
     print("\n" + "=" * 60)
     print("  Mobile Template - Post-Generation Setup")
     print("=" * 60)
 
     replace_placeholders()
-    copy_env_file()
-    run_npm_install()
-    init_git()
+    if not copy_env_file(strict_validation) and strict_validation:
+        return 1
+    if not run_npm_install(strict_validation) and strict_validation:
+        return 1
+    if not init_git(strict_validation) and strict_validation:
+        return 1
 
     print("\n" + "=" * 60)
     print("  Post-generation setup complete!")
