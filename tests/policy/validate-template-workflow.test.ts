@@ -340,8 +340,20 @@ describe('validate-template.yml workflow policy', () => {
     })
 
     it('builds a signed Android release using generated Expo native files', () => {
+      const androidSetupStart = validateJob.indexOf(
+        '      - uses: android-actions/setup-android@v3'
+      )
+      const androidSetupEnd = validateJob.indexOf('\n      - ', androidSetupStart + 1)
+      const androidSetupStep =
+        androidSetupStart < 0
+          ? ''
+          : validateJob.slice(androidSetupStart, androidSetupEnd < 0 ? undefined : androidSetupEnd)
+      const androidPackages =
+        androidSetupStep.match(/^ {10}packages: (.+)$/m)?.[1].split(/\s+/) ?? []
       const sdkStep = validationStep('Install pinned Android image and require KVM')
       const buildStep = validationStep('Build Android release APK')
+      expect(androidPackages).toContain('platform-tools')
+      expect(androidPackages).not.toContain('tools')
       expect(sdkStep).toContain('test -c /dev/kvm')
       expect(sdkStep).toContain('99-kvm4all.rules')
       const triggerIndex = sdkStep.indexOf('udevadm trigger --name-match=kvm')
