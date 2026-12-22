@@ -35,6 +35,9 @@ describe('validate-template.yml workflow policy', () => {
 
   const generatedStep = (name: string): string => stepIn(generatedJob, name)
   const validationStep = (name: string): string => stepIn(validateJob, name)
+  const jobSteps = (job: string): string[] => job.split(/\n(?= {6}- )/).slice(1)
+  const remoteBranch = (step: string): string =>
+    step.match(/^ +if \[ -n "\$remote_output" \]; then\n([\s\S]*?)^ +fi$/m)?.[1] ?? ''
 
   describe('Scheduled drift check', () => {
     it('has a schedule: trigger block', () => {
@@ -169,6 +172,7 @@ describe('validate-template.yml workflow policy', () => {
       expect(isolationStep).toContain('test -s package-lock.json')
       expect(isolationStep).toContain('remote_output="$(git -C "$MOBILE_TEMPLATE_PROJECT" remote)"')
       expect(isolationStep).toContain('if [ -n "$remote_output" ]; then')
+      expect(remoteBranch(isolationStep)).toMatch(/^ +exit 1$/m)
     })
 
     it('checks installed local tools, Git root, commit and empty remotes', () => {
@@ -183,6 +187,7 @@ describe('validate-template.yml workflow policy', () => {
       expect(isolationStep).toContain('git -C "$MOBILE_TEMPLATE_PROJECT" rev-parse --verify HEAD')
       expect(isolationStep).toContain('remote_output="$(git -C "$MOBILE_TEMPLATE_PROJECT" remote)"')
       expect(isolationStep).toContain('if [ -n "$remote_output" ]; then')
+      expect(remoteBranch(isolationStep)).toMatch(/^ +exit 1$/m)
     })
 
     it('checks rendered slugs and bundle ids and preserves the remote command', () => {
@@ -289,6 +294,15 @@ describe('validate-template.yml workflow policy', () => {
         .filter((step) => reinstallPattern.test(step))
       expect(productionReinstallingSteps).toEqual([])
       expect(generatedJob).not.toMatch(/^\s+continue-on-error:/m)
+      const allSteps = jobSteps(generatedJob)
+      expect(allSteps).not.toEqual([])
+      for (const step of allSteps) {
+        expect(step).not.toContain('|| true')
+        // Why: the update test captures grep's exit status, where 1 means no conflict markers.
+        if (step.split('\n')[0] !== '      - name: Verify previous-tag Copier update') {
+          expect(step).not.toContain('set +e')
+        }
+      }
     })
 
     it('exports a nonempty iOS production JavaScript bundle in every matrix row', () => {
@@ -360,6 +374,12 @@ describe('validate-template.yml workflow policy', () => {
         expect(step).not.toMatch(/^\s+(?:- )?if:/m)
         expect(step).not.toContain('|| true')
         expect(step).not.toContain('set +e')
+      }
+      const allSteps = jobSteps(validateJob)
+      expect(allSteps).not.toEqual([])
+      for (const step of allSteps) {
+        expect(step).not.toContain('|| true')
+        expect(step.replace(cleanup, cleanup.replace(/^ +set \+e$/m, ''))).not.toContain('set +e')
       }
 
       expect(validateJob).toContain(`if: ${workflowExpression('always()')}`)
