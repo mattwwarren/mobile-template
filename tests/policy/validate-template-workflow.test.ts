@@ -376,6 +376,38 @@ describe('validate-template.yml workflow policy', () => {
       expect(buildStep).toContain('apksigner')
     })
 
+    it('creates the pinned Android AVD where the emulator can discover it', () => {
+      const sdkStep = validationStep('Install pinned Android image and require KVM')
+      const avdHomeIndex = sdkStep.indexOf('export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avd"')
+      const createDirectoryIndex = sdkStep.indexOf('mkdir -p "$ANDROID_AVD_HOME"')
+      const persistEnvironmentIndex = sdkStep.indexOf(
+        'printf \'ANDROID_AVD_HOME=%s\\n\' "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"'
+      )
+      const createAvdIndex = sdkStep.indexOf(
+        'avdmanager create avd --force --name mobile-template-api-36'
+      )
+      const configCheckIndex = sdkStep.indexOf(
+        'test -s "$ANDROID_AVD_HOME/mobile-template-api-36.ini"'
+      )
+      const listCheckIndex = sdkStep.indexOf(
+        '"$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx mobile-template-api-36'
+      )
+
+      expect(sdkStep).toContain('set -euo pipefail')
+      expect(sdkStep).not.toMatch(/\|\|/)
+      expect(avdHomeIndex).toBeGreaterThanOrEqual(0)
+      expect(createDirectoryIndex).toBeGreaterThanOrEqual(0)
+      expect(persistEnvironmentIndex).toBeGreaterThanOrEqual(0)
+      expect(createAvdIndex).toBeGreaterThanOrEqual(0)
+      expect(configCheckIndex).toBeGreaterThanOrEqual(0)
+      expect(listCheckIndex).toBeGreaterThanOrEqual(0)
+      expect(createDirectoryIndex).toBeGreaterThan(avdHomeIndex)
+      expect(persistEnvironmentIndex).toBeGreaterThan(createDirectoryIndex)
+      expect(createAvdIndex).toBeGreaterThan(persistEnvironmentIndex)
+      expect(configCheckIndex).toBeGreaterThan(createAvdIndex)
+      expect(listCheckIndex).toBeGreaterThan(configCheckIndex)
+    })
+
     it('boots a clean emulator and bounds package-scoped entry-screen readiness', () => {
       const bootStep = validationStep('Boot Android release app and verify entry screen')
       expect(bootStep).toContain('-wipe-data')
