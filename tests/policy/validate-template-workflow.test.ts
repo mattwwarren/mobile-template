@@ -244,12 +244,17 @@ describe('validate-template.yml workflow policy', () => {
       ]) {
         expect(generatedStep(name)).toContain('cd "$MOBILE_TEMPLATE_PROJECT" &&')
       }
+      const reinstallPattern = /\bnpm\s+(?:install|i|ci)\b|\bnpx\s+expo\s+install\b/
       // The update-test project is the only place a second install is legitimate.
       const reinstallingSteps = generatedJob
         .split(/\n(?= {6}- )/)
         .filter((step) => !step.startsWith('      - name: Validate updated default project'))
-        .filter((step) => /\bnpm\s+(?:install|i|ci)\b|\bnpx\s+expo\s+install\b/.test(step))
+        .filter((step) => reinstallPattern.test(step))
       expect(reinstallingSteps).toEqual([])
+      const productionReinstallingSteps = validateJob
+        .split(/\n(?= {6}- )/)
+        .filter((step) => reinstallPattern.test(step))
+      expect(productionReinstallingSteps).toEqual([])
       expect(generatedJob).not.toMatch(/^\s+continue-on-error:/m)
     })
 
@@ -290,7 +295,10 @@ describe('validate-template.yml workflow policy', () => {
       expect(bootStep).toContain('shell monkey -p "$MOBILE_TEMPLATE_PACKAGE_ID" 1')
       expect(bootStep).toContain('node.attrib.get("package") == expected_package')
       expect(bootStep).toContain('expected_marker in (')
-      expect(validateJob).toContain("expected_screen: 'Sign in to continue'")
+      expect(bootStep).toContain(
+        `EXPECTED_SCREEN_MARKER: ${workflowExpression('matrix.config.expected_screen')}`
+      )
+      expect(validateJob.match(/^ {12}expected_screen: '[^']+'$/gm)).toHaveLength(3)
       expect(bootStep).toContain('FATAL EXCEPTION')
       expect(bootStep).toContain('Process: $MOBILE_TEMPLATE_PACKAGE_ID,')
       expect(bootStep).toContain('trap finish EXIT')
@@ -304,6 +312,10 @@ describe('validate-template.yml workflow policy', () => {
       const cleanup =
         bootStep.match(/^ {10}finish\(\) \{\n[\s\S]*?^ {10}\}\n {10}trap finish EXIT$/m)?.[0] ?? ''
       expect(cleanup).not.toBe('')
+      // Cleanup must exit with the status it was entered with, never mask it.
+      expect(cleanup).toMatch(/^ {10}finish\(\) \{\n {12}status=\$\?\n/)
+      expect(cleanup).toMatch(/\n {12}exit "\$status"\n {10}\}\n/)
+      expect(cleanup).not.toContain('exit 0')
       // Only the boot step's cleanup may disable errexit, to finish collecting diagnostics.
       const guardedSteps = [
         validationStep('Export production iOS bundle'),
