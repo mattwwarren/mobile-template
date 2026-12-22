@@ -190,6 +190,39 @@ describe('validate-template.yml workflow policy', () => {
   })
 
   describe('Generated quality and production gates', () => {
+    it('runs generated and production steps in the planned order', () => {
+      const matrixName = workflowExpression('matrix.config.name')
+      const expectInOrder = (job: string, names: string[]): void => {
+        const indexes = names.map((name) => job.indexOf(`      - name: ${name}\n`))
+        for (const index of indexes) {
+          expect(index).toBeGreaterThanOrEqual(0)
+        }
+        expect(indexes).toEqual([...indexes].sort((a, b) => a - b))
+      }
+
+      expectInOrder(generatedJob, [
+        'Create clean destination',
+        `Generate project (${matrixName})`,
+        'Verify generated project isolation',
+        'Check Expo dependency alignment',
+        'Lint generated project',
+        'Typecheck generated project',
+        'Verify generated TypeScript scope',
+        'Test generated project with coverage',
+      ])
+      expectInOrder(validateJob, [
+        'Require generated quality gates to pass',
+        'Create clean production destination',
+        `Generate project for production boot (${matrixName})`,
+        'Verify production project isolation',
+        'Verify production package id',
+        'Export production iOS bundle',
+        'Install pinned Android image and require KVM',
+        'Build Android release APK',
+        'Boot Android release app and verify entry screen',
+      ])
+    })
+
     it('runs local Expo, Biome, TypeScript and Jest coverage gates without reinstalling', () => {
       expect(generatedStep('Check Expo dependency alignment')).toContain(
         './node_modules/.bin/expo install --check'
