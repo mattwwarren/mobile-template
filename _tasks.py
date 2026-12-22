@@ -14,6 +14,7 @@ from pathlib import Path
 # Copier provides these via environment or we read from answers file
 try:
     import yaml
+
     HAS_YAML = True
 except ImportError:
     HAS_YAML = False
