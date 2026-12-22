@@ -202,4 +202,19 @@ Template variables (defined in `copier.yaml`):
   ~72.68%/65.08%/65.32%/74.19% via `floor(baseline) - 2`, superseding the
   prior #9 floor)
 
+### Copier Python tasks
+
+The `validate-template` workflow installs `uv` with Copier and PyYAML before
+running these commands from the repository root:
+
+```bash
+uvx ruff@0.14.10 check _tasks.py
+uvx ruff@0.14.10 format --check _tasks.py
+```
+
+Append `tests/test_tasks.py` to both commands when that file exists. This
+template has no Python project or `pyproject.toml`, so `uv run ruff` cannot
+resolve Ruff as a project dependency. `uvx` runs the pinned Ruff version in an
+isolated tool environment.
+
 No suppressions without explicit user approval.

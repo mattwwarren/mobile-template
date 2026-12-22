@@ -11,6 +11,7 @@ describe('validate-template.yml workflow policy', () => {
   )
   const ciWorkflowText = readFileSync(join(projectRoot, '.github/workflows/ci.yml'), 'utf-8')
   const readmeText = readFileSync(join(projectRoot, 'README.md'), 'utf-8')
+  const claudeText = readFileSync(join(projectRoot, 'CLAUDE.md'), 'utf-8')
   const remoteCopierCommand =
     'copier copy gh:mattwwarren/mobile-template --vcs-ref copier ./my-mobile-app --trust'
 
@@ -34,6 +35,52 @@ describe('validate-template.yml workflow policy', () => {
   describe('Expo dependency drift gate', () => {
     it('runs `expo install --check` in at least one step', () => {
       expect(workflowText).toMatch(/run:\s*.*expo install --check/)
+    })
+  })
+
+  describe('Copier Python Ruff gate', () => {
+    const ruffVersion = '0.14.10'
+    const uvInstallIndex = workflowText.indexOf('      - run: pip install copier pyyaml uv')
+    const ruffStepIndex = workflowText.indexOf('      - name: Check Copier Python files with Ruff')
+    const nextStepIndex = workflowText.indexOf('\n      - ', ruffStepIndex + 1)
+    const ruffStep = workflowText.slice(ruffStepIndex, nextStepIndex)
+    const ruffRun = ruffStep.slice(ruffStep.indexOf('        run: |\n'))
+    const templatizeIndex = workflowText.indexOf('      - name: Templatize')
+    const qualitySection = claudeText.slice(claudeText.indexOf('## Zero Violations Policy'))
+
+    it('runs on the default matrix leg after uv install and before Templatize', () => {
+      expect(uvInstallIndex).toBeGreaterThanOrEqual(0)
+      expect(ruffStepIndex).toBeGreaterThan(uvInstallIndex)
+      expect(templatizeIndex).toBeGreaterThan(ruffStepIndex)
+      expect(ruffStep).toMatch(/^ {6}- name: Check Copier Python files with Ruff$/m)
+      expect(ruffStep).toMatch(/^[ \t]+if: matrix\.config\.name == 'default'$/m)
+      expect(ruffStep).toContain('shell: bash')
+      expect(ruffStep).toContain('RUFF_CACHE_DIR: ${{ runner.temp }}/ruff')
+      const checkCommand = `          uvx ruff@${ruffVersion} check _tasks.py "\${extra[@]}"`
+      const formatCommand = `          uvx ruff@${ruffVersion} format --check _tasks.py "\${extra[@]}"`
+      expect(ruffRun).toContain('          set -euo pipefail')
+      expect(ruffRun).toMatch(
+        /extra=\(\)\n[ \t]*if \[\[ -f tests\/test_tasks\.py \]\]; then\n[ \t]*extra\+=\(tests\/test_tasks\.py\)\n[ \t]*fi/
+      )
+      expect(ruffRun.match(/extra\+=/g)).toHaveLength(1)
+      expect(ruffRun.split('\n').filter((line) => /^[ \t]+uvx ruff@/.test(line))).toEqual([
+        checkCommand,
+        formatCommand,
+      ])
+      expect(ruffStep).not.toMatch(/continue-on-error:|working-directory:/)
+      expect(ruffRun).not.toMatch(/set \+e|\|\|\s*(?:true|:)(?:\s|$)/)
+    })
+
+    it('documents the pinned commands and uvx prerequisite under quality gates', () => {
+      expect(qualitySection).toContain(`uvx ruff@${ruffVersion} check _tasks.py`)
+      expect(qualitySection).toContain(`uvx ruff@${ruffVersion} format --check _tasks.py`)
+      expect(qualitySection).toContain(
+        'Append `tests/test_tasks.py` to both commands when that file exists.'
+      )
+      expect(qualitySection).toContain('The `validate-template` workflow installs `uv`')
+      expect(qualitySection).toMatch(
+        /`uv run ruff` cannot\s+resolve Ruff as a project dependency\./
+      )
     })
   })
 
@@ -79,27 +126,27 @@ describe('validate-template.yml workflow policy', () => {
     const publishJob = publishWorkflowText.split('\n  publish:\n')[1] ?? ''
 
     it('publishes from main pushes and retains manual dispatch', () => {
-      expect(publishTriggers).toMatch(/^  push:\n    branches: \[main\]$/m)
-      expect(publishTriggers).toMatch(/^  workflow_dispatch:[ \t]*$/m)
-      expect(publishTriggers).not.toMatch(/^  release:/m)
+      expect(publishTriggers).toMatch(/^ {2}push:\n {4}branches: \[main\]$/m)
+      expect(publishTriggers).toMatch(/^ {2}workflow_dispatch:[ \t]*$/m)
+      expect(publishTriggers).not.toMatch(/^ {2}release:/m)
     })
 
     it('calls source CI and generation validation before publishing', () => {
-      expect(workflowTriggers(ciWorkflowText)).toMatch(/^  workflow_call:[ \t]*$/m)
+      expect(workflowTriggers(ciWorkflowText)).toMatch(/^ {2}workflow_call:[ \t]*$/m)
       expect(publishWorkflowText).toContain(
         '  ci:\n    uses: ./.github/workflows/ci.yml\n    permissions:\n      contents: read'
       )
       expect(publishWorkflowText).toContain(
         '  validate:\n    uses: ./.github/workflows/validate-template.yml\n    permissions:\n      contents: read'
       )
-      expect(publishJob).toMatch(/^    needs: \[ci, validate\]$/m)
-      expect(publishJob).toMatch(/^    if: github\.ref == 'refs\/heads\/main'$/m)
-      expect(publishJob).toMatch(/^      group: copier-publisher$/m)
+      expect(publishJob).toMatch(/^ {4}needs: \[ci, validate\]$/m)
+      expect(publishJob).toMatch(/^ {4}if: github\.ref == 'refs\/heads\/main'$/m)
+      expect(publishJob).toMatch(/^ {6}group: copier-publisher$/m)
       expect(publishJob).toContain('ref: ${{ github.sha }}')
     })
 
     it('keeps write access and publisher identity local to the copier writer', () => {
-      expect(publishJob).toMatch(/^      contents: write$/m)
+      expect(publishJob).toMatch(/^ {6}contents: write$/m)
       expect(publishJob).toContain('working-directory: .templatized')
       expect(publishJob).toContain('GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}')
       expect(publishJob).toContain('git config user.name "github-actions[bot]"')
@@ -125,10 +172,10 @@ describe('validate-template.yml workflow policy', () => {
   describe('Validation workflow triggers', () => {
     it('keeps PR and weekly checks callable without a second main push matrix', () => {
       const triggers = workflowTriggers(workflowText)
-      expect(triggers).not.toMatch(/^  push:/m)
-      expect(triggers).toMatch(/^  pull_request:\n    branches: \[main\]$/m)
-      expect(triggers).toMatch(/^  workflow_call:[ \t]*$/m)
-      expect(triggers).toMatch(/^  schedule:/m)
+      expect(triggers).not.toMatch(/^ {2}push:/m)
+      expect(triggers).toMatch(/^ {2}pull_request:\n {4}branches: \[main\]$/m)
+      expect(triggers).toMatch(/^ {2}workflow_call:[ \t]*$/m)
+      expect(triggers).toMatch(/^ {2}schedule:/m)
     })
   })
 })
