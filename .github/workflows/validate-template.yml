@@ -522,7 +522,9 @@ jobs:
           set -euo pipefail
           cd "$MOBILE_TEMPLATE_PROJECT"
           ./node_modules/.bin/expo prebuild --platform android --no-install --non-interactive
-          (cd android && bash ./gradlew --no-daemon --stacktrace assembleRelease)
+          # Expo's 512m Metaspace default runs out in KSP and lintVital. The
+          # Kotlin daemon inherits these JVM arguments.
+          (cd android && bash ./gradlew --no-daemon --stacktrace '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g' assembleRelease)
           apk="$MOBILE_TEMPLATE_PROJECT/android/app/build/outputs/apk/release/app-release.apk"
           test -s "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"

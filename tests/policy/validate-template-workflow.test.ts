@@ -370,6 +370,11 @@ describe('validate-template.yml workflow policy', () => {
       expect(sdkStep).toContain('system-images;android-36;google_apis;x86_64')
       expect(buildStep).toContain('expo prebuild --platform android --no-install')
       expect(buildStep).toContain('assembleRelease')
+      // Why: the Expo default of 512m Metaspace runs out in KSP and lintVital. The
+      // Kotlin daemon inherits these arguments from the Gradle daemon.
+      expect(buildStep).toMatch(
+        /bash \.\/gradlew .*'-Dorg\.gradle\.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g' assembleRelease\)$/m
+      )
       expect(buildStep).toContain('cd android && bash ./gradlew')
       expect(buildStep).not.toContain('bash android/gradlew')
       expect(buildStep).toContain('app-release.apk')
