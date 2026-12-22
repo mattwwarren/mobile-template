@@ -283,7 +283,7 @@ describe('validate-template.yml workflow policy', () => {
     it('boots a clean emulator and bounds package-scoped entry-screen readiness', () => {
       const bootStep = validationStep('Boot Android release app and verify entry screen')
       expect(bootStep).toContain('-wipe-data')
-      expect(bootStep).toContain('timeout 30s adb -s "$serial" wait-for-device')
+      expect(bootStep).toContain('timeout 120s adb -s "$serial" wait-for-device')
       expect(bootStep).toContain('boot_deadline=$((SECONDS + 180))')
       expect(bootStep).toContain('app_deadline=$((SECONDS + 120))')
       expect(bootStep).toContain('adb -s "$serial" install "$apk"')

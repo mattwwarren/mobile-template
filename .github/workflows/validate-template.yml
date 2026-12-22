@@ -559,7 +559,7 @@ jobs:
           }
           trap finish EXIT
 
-          timeout 30s adb -s "$serial" wait-for-device
+          timeout 120s adb -s "$serial" wait-for-device
           boot_deadline=$((SECONDS + 180))
           boot_state=''
           while (( SECONDS < boot_deadline )); do
