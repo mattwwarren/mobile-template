@@ -15,6 +15,7 @@ from pathlib import Path
 # Copier provides these via environment or we read from answers file
 try:
     import yaml
+
     HAS_YAML = True
 except ImportError:
     HAS_YAML = False
@@ -107,7 +108,9 @@ def copy_env_file(strict_validation: bool = False) -> bool:
 
     if env_file.exists():
         if strict_validation:
-            log_error(".env already exists - strict template validation requires a fresh copy")
+            log_error(
+                ".env already exists - strict template validation requires a fresh copy"
+            )
         else:
             log_warning(".env already exists - skipping copy")
         return False
@@ -131,7 +134,9 @@ def run_npm_install(strict_validation: bool = False) -> bool:
             log_error("Strict template validation requires package.json")
             return False
         if Path("node_modules").exists():
-            log_error("Strict template validation requires a fresh node_modules directory")
+            log_error(
+                "Strict template validation requires a fresh node_modules directory"
+            )
             return False
         if Path("package-lock.json").exists():
             log_error("Strict template validation requires a fresh package-lock.json")
@@ -140,7 +145,9 @@ def run_npm_install(strict_validation: bool = False) -> bool:
     npm_path = shutil.which("npm")
     if not npm_path:
         if strict_validation:
-            log_error("npm not found - strict template validation cannot install dependencies")
+            log_error(
+                "npm not found - strict template validation cannot install dependencies"
+            )
         else:
             log_warning("npm not found - skipping dependency installation")
             log_warning("Install Node.js: https://nodejs.org/")
@@ -186,7 +193,9 @@ def init_git(strict_validation: bool = False) -> bool:
     git_path = shutil.which("git")
     if not git_path:
         if strict_validation:
-            log_error("git not found - strict template validation cannot initialize repository")
+            log_error(
+                "git not found - strict template validation cannot initialize repository"
+            )
         else:
             log_warning("git not found - skipping repository initialization")
         return False
