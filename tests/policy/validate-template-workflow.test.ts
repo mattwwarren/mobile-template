@@ -286,7 +286,8 @@ describe('validate-template.yml workflow policy', () => {
       expect(bootStep).toContain('node.attrib.get("package") == expected_package')
       expect(bootStep).toContain('expected_marker in (')
       expect(validateJob).toContain("expected_screen: 'Sign in to continue'")
-      expect(bootStep).toContain("grep -F 'FATAL EXCEPTION'")
+      expect(bootStep).toContain('FATAL EXCEPTION')
+      expect(bootStep).toContain('Process: $MOBILE_TEMPLATE_PACKAGE_ID,')
       expect(bootStep).toContain('trap finish EXIT')
     })
 

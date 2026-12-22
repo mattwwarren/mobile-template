@@ -601,7 +601,9 @@ jobs:
                 exit 0
               fi
             fi
-            if timeout 10s adb -s "$serial" logcat -d -s AndroidRuntime:E | grep -F 'FATAL EXCEPTION'; then
+            if timeout 10s adb -s "$serial" logcat -d -s AndroidRuntime:E \
+              | grep -A2 -F 'FATAL EXCEPTION' \
+              | grep -F "Process: $MOBILE_TEMPLATE_PACKAGE_ID,"; then
               echo 'Android app crashed before reaching its expected screen.'
               exit 1
             fi
