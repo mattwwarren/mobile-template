@@ -10,33 +10,43 @@ on:
     - cron: '0 6 * * 1'
 
 jobs:
-  validate:
-    runs-on: ubuntu-latest
-    name: validate (${{ matrix.config.name }})
+  generated:
+    runs-on: ubuntu-24.04
+    name: generated (${{ matrix.config.name }})
     strategy:
+      fail-fast: false
       matrix:
         config:
           - name: default
             project_name: Test App
             project_slug: test-app
             auth_enabled: false
-            args: '--data project_name="Test App" --data project_slug=test-app'
+            args: '--data project_name="Test App"'
             bundle_id: com.example.testapp
+            expected_slug: test-app
+            expected_bundle_id: com.example.testapp
             eas_enabled: 'true'
+            expected_screen: 'Sign in to continue'
           - name: auth-enabled
             project_name: Auth App
             project_slug: auth-app
             auth_enabled: true
-            args: '--data project_name="Auth App" --data project_slug=auth-app --data auth_enabled=true --data auth_provider=mock'
+            args: '--data project_name="Auth App" --data project_slug=auth-app --data bundle_id=com.example.authapp --data auth_enabled=true --data auth_provider=mock'
             bundle_id: com.example.authapp
+            expected_slug: auth-app
+            expected_bundle_id: com.example.authapp
             eas_enabled: 'true'
+            expected_screen: 'Sign in to continue'
           - name: eas-disabled
             project_name: No EAS App
             project_slug: no-eas-app
             auth_enabled: false
-            args: '--data project_name="No EAS App" --data project_slug=no-eas-app --data enable_eas=false'
+            args: '--data project_name="No EAS App" --data project_slug=no-eas-app --data bundle_id=com.example.noeasapp --data enable_eas=false'
             bundle_id: com.example.noeasapp
+            expected_slug: no-eas-app
+            expected_bundle_id: com.example.noeasapp
             eas_enabled: 'false'
+            expected_screen: 'Sign in to continue'
     steps:
       - uses: actions/checkout@v7
       - name: Reject tracked cw session files
@@ -55,7 +65,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - run: pip install copier pyyaml
+      - name: Install Copier
+        run: python -m pip install copier pyyaml
       - name: Templatize
         run: bash scripts/templatize.sh
       - name: Verify templatize.sh jinja output
@@ -140,9 +151,23 @@ jobs:
           git -C "$TEMPLATE_REPO" add --all
           git -C "$TEMPLATE_REPO" commit --quiet --allow-empty -m "Current template $GITHUB_SHA"
           printf 'TEMPLATE_REPO=%s\n' "$TEMPLATE_REPO" >> "$GITHUB_ENV"
-      - name: Generate project (${{ matrix.config.name }})
+      - name: Create clean destination
+        shell: bash
         run: |
-          copier copy "$TEMPLATE_REPO" /tmp/test-project --vcs-ref=HEAD --trust --defaults ${{ matrix.config.args }} --data bundle_id=${{ matrix.config.bundle_id }}
+          set -euo pipefail
+          project="$(mktemp -d "$RUNNER_TEMP/mobile-template-${{ matrix.config.name }}.XXXXXX")"
+          if [ -n "$(find "$project" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+            echo 'mktemp destination is not empty'
+            exit 1
+          fi
+          printf 'MOBILE_TEMPLATE_PROJECT=%s\n' "$project" >> "$GITHUB_ENV"
+      - name: Generate project (${{ matrix.config.name }})
+        shell: bash
+        env:
+          TEMPLATE_VALIDATE_STRICT: '1'
+        run: |
+          set -euo pipefail
+          copier copy "$TEMPLATE_REPO" "$MOBILE_TEMPLATE_PROJECT" --vcs-ref=HEAD --trust --defaults ${{ matrix.config.args }}
       - name: Verify generated Copier answers
         env:
           PROJECT_NAME: ${{ matrix.config.project_name }}
@@ -159,7 +184,7 @@ jobs:
           import yaml
 
           repo = Path(os.environ["TEMPLATE_REPO"]).resolve()
-          answers_path = Path("/tmp/test-project/.copier-answers.yml")
+          answers_path = Path(os.environ["MOBILE_TEMPLATE_PROJECT"]) / ".copier-answers.yml"
           if not answers_path.is_file():
               raise SystemExit(f"Copier answers file missing: {answers_path}")
           answers = yaml.safe_load(answers_path.read_text())
@@ -198,21 +223,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          copier copy "$TEMPLATE_REPO" /tmp/update-test-project --vcs-ref="$PREVIOUS_TAG" --trust --defaults ${{ matrix.config.args }} --data bundle_id=${{ matrix.config.bundle_id }}
+          update_project="$(mktemp -d "$RUNNER_TEMP/mobile-template-update-${{ matrix.config.name }}.XXXXXX")"
+          copier copy "$TEMPLATE_REPO" "$update_project" --vcs-ref="$PREVIOUS_TAG" --trust --defaults ${{ matrix.config.args }}
+          printf 'MOBILE_TEMPLATE_UPDATE_PROJECT=%s\n' "$update_project" >> "$GITHUB_ENV"
 
-          git -C /tmp/update-test-project ls-files --error-unmatch .copier-answers.yml >/dev/null
-          if [[ -n "$(git -C /tmp/update-test-project status --porcelain --untracked-files=all)" ]]; then
+          git -C "$update_project" ls-files --error-unmatch .copier-answers.yml >/dev/null
+          if [[ -n "$(git -C "$update_project" status --porcelain --untracked-files=all)" ]]; then
             echo "Previous-tag project is not clean before update" >&2
-            git -C /tmp/update-test-project status --short
+            git -C "$update_project" status --short
             exit 1
           fi
-          TEMPLATE_REPO="$TEMPLATE_REPO" PREVIOUS_TAG="$PREVIOUS_TAG" python - <<'PY'
+          TEMPLATE_REPO="$TEMPLATE_REPO" PREVIOUS_TAG="$PREVIOUS_TAG" MOBILE_TEMPLATE_UPDATE_PROJECT="$update_project" python - <<'PY'
           import os
           from pathlib import Path
 
           import yaml
 
-          project = Path("/tmp/update-test-project")
+          project = Path(os.environ["MOBILE_TEMPLATE_UPDATE_PROJECT"])
           answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
           if answers.get("_src_path") != str(Path(os.environ["TEMPLATE_REPO"]).resolve()):
               raise SystemExit("previous-tag project recorded the wrong template source")
@@ -220,19 +247,19 @@ jobs:
               raise SystemExit("previous-tag project did not record the selected tag")
           PY
 
-          (cd /tmp/update-test-project && copier update --trust --defaults --vcs-ref=HEAD)
+          (cd "$update_project" && copier update --trust --defaults --vcs-ref=HEAD)
 
-          if [[ -n "$(git -C /tmp/update-test-project ls-files -u)" ]]; then
+          if [[ -n "$(git -C "$update_project" ls-files -u)" ]]; then
             echo "copier update left unmerged index entries" >&2
             exit 1
           fi
-          rejection_files=$(find /tmp/update-test-project -path /tmp/update-test-project/.git -prune -o -path /tmp/update-test-project/node_modules -prune -o -type f \( -name '*.rej' -o -name '*.orig' \) -print)
+          rejection_files=$(find "$update_project" -path "$update_project/.git" -prune -o -path "$update_project/node_modules" -prune -o -type f \( -name '*.rej' -o -name '*.orig' \) -print)
           if [[ -n "$rejection_files" ]]; then
             printf 'copier update left rejection files:\n%s\n' "$rejection_files" >&2
             exit 1
           fi
           set +e
-          grep -R -n -E --binary-files=without-match --exclude-dir=.git --exclude-dir=node_modules '^(<<<<<<< |=======$|>>>>>>> )' /tmp/update-test-project
+          grep -R -n -E --binary-files=without-match --exclude-dir=.git --exclude-dir=node_modules '^(<<<<<<< |=======$|>>>>>>> )' "$update_project"
           conflict_status=$?
           set -e
           if [[ "$conflict_status" -eq 0 ]]; then
@@ -242,69 +269,361 @@ jobs:
             exit "$conflict_status"
           fi
 
-          cmp -- /tmp/test-project/README.md /tmp/update-test-project/README.md
-          cmp -- /tmp/test-project/app.json /tmp/update-test-project/app.json
-          cmp -- /tmp/test-project/package.json /tmp/update-test-project/package.json
-          cmp -- /tmp/test-project/eas.json /tmp/update-test-project/eas.json
-          python - <<'PY'
+          cmp -- "$MOBILE_TEMPLATE_PROJECT/README.md" "$update_project/README.md"
+          cmp -- "$MOBILE_TEMPLATE_PROJECT/app.json" "$update_project/app.json"
+          cmp -- "$MOBILE_TEMPLATE_PROJECT/package.json" "$update_project/package.json"
+          cmp -- "$MOBILE_TEMPLATE_PROJECT/eas.json" "$update_project/eas.json"
+          MOBILE_TEMPLATE_PROJECT="$MOBILE_TEMPLATE_PROJECT" MOBILE_TEMPLATE_UPDATE_PROJECT="$update_project" python - <<'PY'
+          import os
           from pathlib import Path
 
           import yaml
 
-          fresh = yaml.safe_load(Path("/tmp/test-project/.copier-answers.yml").read_text())
-          updated = yaml.safe_load(Path("/tmp/update-test-project/.copier-answers.yml").read_text())
+          fresh_project = Path(os.environ["MOBILE_TEMPLATE_PROJECT"])
+          updated_project = Path(os.environ["MOBILE_TEMPLATE_UPDATE_PROJECT"])
+          fresh = yaml.safe_load((fresh_project / ".copier-answers.yml").read_text())
+          updated = yaml.safe_load((updated_project / ".copier-answers.yml").read_text())
           if fresh != updated:
               raise SystemExit("updated answers do not match fresh HEAD answers")
           print(f"Updated project answers match fresh HEAD at {updated['_commit']}")
           PY
-      - name: Verify remote Copier command
-        run: grep -F 'copier copy gh:mattwwarren/mobile-template --vcs-ref copier ./my-mobile-app --trust' /tmp/test-project/README.md
-      - name: Verify bundle id substitution
+      - name: Verify generated project isolation
+        shell: bash
         run: |
-          grep -F '"bundleIdentifier": "${{ matrix.config.bundle_id }}"' /tmp/test-project/app.json
-          grep -F '"package": "${{ matrix.config.bundle_id }}"' /tmp/test-project/app.json
+          set -euo pipefail
+          cd "$MOBILE_TEMPLATE_PROJECT"
+          test -f .env
+          cmp -s .env.example .env
+          test -s package-lock.json
+          test -x node_modules/.bin/expo
+          test -x node_modules/.bin/biome
+          test -x node_modules/.bin/tsc
+          test -x node_modules/.bin/jest
+
+          git_root="$(git -C "$MOBILE_TEMPLATE_PROJECT" rev-parse --show-toplevel)"
+          test "$git_root" = "$MOBILE_TEMPLATE_PROJECT"
+          git -C "$MOBILE_TEMPLATE_PROJECT" rev-parse --verify HEAD >/dev/null
+          remote_output="$(git -C "$MOBILE_TEMPLATE_PROJECT" remote)"
+          if [ -n "$remote_output" ]; then
+            printf 'Generated project unexpectedly has remotes:\n%s\n' "$remote_output"
+            exit 1
+          fi
+      - name: Verify remote Copier command
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f "$MOBILE_TEMPLATE_PROJECT/README.md"
+          grep -F 'copier copy gh:mattwwarren/mobile-template --vcs-ref copier ./my-mobile-app --trust' "$MOBILE_TEMPLATE_PROJECT/README.md"
+      - name: Verify rendered slug and bundle id
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$MOBILE_TEMPLATE_PROJECT"
+          node -e 'const app = require("./app.json").expo; const [slug, bundleId] = process.argv.slice(1); if (app.slug !== slug || app.ios.bundleIdentifier !== bundleId || app.android.package !== bundleId) { console.error({ actualSlug: app.slug, actualIos: app.ios.bundleIdentifier, actualAndroid: app.android.package, slug, bundleId }); process.exit(1) }' '${{ matrix.config.expected_slug }}' '${{ matrix.config.expected_bundle_id }}'
+          MOBILE_TEMPLATE_PACKAGE_ID="$(node -p 'require("./app.json").expo.android.package')"
+          printf 'MOBILE_TEMPLATE_PACKAGE_ID=%s\n' "$MOBILE_TEMPLATE_PACKAGE_ID" >> "$GITHUB_ENV"
       - name: Verify EAS config present
         if: matrix.config.eas_enabled == 'true'
         run: |
-          test -f /tmp/test-project/eas.json
-          node -e "const c=require('/tmp/test-project/eas.json'); const p=Object.keys(c.build).sort(); if(JSON.stringify(p)!==JSON.stringify(['development','preview','production'])) process.exit(1); if(new Set(Object.values(c.build).map(x=>x.channel)).size!==3) process.exit(1);"
+          set -euo pipefail
+          test -f "$MOBILE_TEMPLATE_PROJECT/eas.json"
+          node -e "const c=require(process.env.MOBILE_TEMPLATE_PROJECT + '/eas.json'); const p=Object.keys(c.build).sort(); if(JSON.stringify(p)!==JSON.stringify(['development','preview','production'])) process.exit(1); if(new Set(Object.values(c.build).map(x=>x.channel)).size!==3) process.exit(1);"
           EAS_UPDATES_PACKAGE="$(node -p "require('./scripts/eas-updates-package.js')")"
           test "$EAS_UPDATES_PACKAGE" = "expo-updates"
           EAS_UPDATES_VERSION="$(node -p "require('./package.json').dependencies[process.argv[1]]" "$EAS_UPDATES_PACKAGE")"
-          node -e "const sourcePackage=require('./package.json'); const sourceApp=require('./app.json'); const generatedPackage=require('/tmp/test-project/package.json'); const generatedApp=require('/tmp/test-project/app.json'); const name=process.argv[1]; const version=process.argv[2]; if (!sourceApp.expo.plugins.includes(name) || sourcePackage.dependencies[name] !== version || generatedApp.expo.plugins.indexOf(name) === -1 || generatedPackage.dependencies[name] !== version) process.exit(1)" "$EAS_UPDATES_PACKAGE" "$EAS_UPDATES_VERSION"
-          grep -F "\"$EAS_UPDATES_PACKAGE\"" /tmp/test-project/package.json
-          grep -F "\"$EAS_UPDATES_PACKAGE\"" /tmp/test-project/app.json
-          grep -F '"runtimeVersion"' /tmp/test-project/app.json
+          node -e "const fs=require('node:fs'); const path=require('node:path'); const sourcePackage=require('./package.json'); const sourceApp=require('./app.json'); const generatedPackage=require(path.join(process.env.MOBILE_TEMPLATE_PROJECT,'package.json')); const generatedApp=require(path.join(process.env.MOBILE_TEMPLATE_PROJECT,'app.json')); const name=process.argv[1]; const version=process.argv[2]; if (!sourceApp.expo.plugins.includes(name) || sourcePackage.dependencies[name] !== version || generatedApp.expo.plugins.indexOf(name) === -1 || generatedPackage.dependencies[name] !== version) process.exit(1)" "$EAS_UPDATES_PACKAGE" "$EAS_UPDATES_VERSION"
+          grep -F "\"$EAS_UPDATES_PACKAGE\"" "$MOBILE_TEMPLATE_PROJECT/package.json"
+          grep -F "\"$EAS_UPDATES_PACKAGE\"" "$MOBILE_TEMPLATE_PROJECT/app.json"
+          grep -F '"runtimeVersion"' "$MOBILE_TEMPLATE_PROJECT/app.json"
       - name: Verify EAS config absent
         if: matrix.config.eas_enabled == 'false'
         run: |
+          set -euo pipefail
           EAS_UPDATES_PACKAGE="$(node -p "require('./scripts/eas-updates-package.js')")"
           test "$EAS_UPDATES_PACKAGE" = "expo-updates"
-          if [ -f /tmp/test-project/eas.json ]; then echo "eas.json should not exist"; exit 1; fi
-          if grep -q "$EAS_UPDATES_PACKAGE" /tmp/test-project/package.json; then echo "EAS updates dependency should be absent"; exit 1; fi
-          if grep -q "$EAS_UPDATES_PACKAGE" /tmp/test-project/app.json; then echo "EAS updates plugin should be absent"; exit 1; fi
-          if grep -q "runtimeVersion" /tmp/test-project/app.json; then echo "runtimeVersion should be absent"; exit 1; fi
-      - name: Install dependencies
-        working-directory: /tmp/test-project
-        run: npm install
+          if [ -f "$MOBILE_TEMPLATE_PROJECT/eas.json" ]; then echo "eas.json should not exist"; exit 1; fi
+          if grep -q "$EAS_UPDATES_PACKAGE" "$MOBILE_TEMPLATE_PROJECT/package.json"; then echo "EAS updates dependency should be absent"; exit 1; fi
+          if grep -q "$EAS_UPDATES_PACKAGE" "$MOBILE_TEMPLATE_PROJECT/app.json"; then echo "EAS updates plugin should be absent"; exit 1; fi
+          if grep -q "runtimeVersion" "$MOBILE_TEMPLATE_PROJECT/app.json"; then echo "runtimeVersion should be absent"; exit 1; fi
       - name: Check Expo dependency alignment
-        working-directory: /tmp/test-project
-        run: npx expo install --check
-      - name: Lint
-        working-directory: /tmp/test-project
-        run: npx biome check .
-      - name: Typecheck
-        working-directory: /tmp/test-project
-        run: npx tsc --noEmit
-      - name: Test
-        working-directory: /tmp/test-project
-        run: npm test
+        run: cd "$MOBILE_TEMPLATE_PROJECT" && ./node_modules/.bin/expo install --check
+      - name: Lint generated project
+        run: cd "$MOBILE_TEMPLATE_PROJECT" && npm run lint
+      - name: Typecheck generated project
+        run: cd "$MOBILE_TEMPLATE_PROJECT" && npm run typecheck
+      - name: Verify generated TypeScript scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$MOBILE_TEMPLATE_PROJECT"
+          type_files="$RUNNER_TEMP/mobile-template-${{ matrix.config.name }}-type-files.txt"
+          ./node_modules/.bin/tsc --listFilesOnly > "$type_files"
+          grep -Fx "$MOBILE_TEMPLATE_PROJECT/app/index.tsx" "$type_files"
+          grep -Fx "$MOBILE_TEMPLATE_PROJECT/src/config.ts" "$type_files"
+      - name: Test generated project with coverage
+        run: cd "$MOBILE_TEMPLATE_PROJECT" && npm test -- --coverage
       - name: Validate updated default project
         if: matrix.config.name == 'default'
-        working-directory: /tmp/update-test-project
+        working-directory: ${{ env.MOBILE_TEMPLATE_UPDATE_PROJECT }}
         run: |
           npm install
           npx expo install --check
           npx biome check .
           npx tsc --noEmit
           npm test
+
+  validate:
+    needs: generated
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    name: validate (${{ matrix.config.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - name: default
+            args: '--data project_name="Test App"'
+            expected_slug: test-app
+            expected_bundle_id: com.example.testapp
+            expected_screen: 'Sign in to continue'
+          - name: auth-enabled
+            args: '--data project_name="Auth App" --data project_slug=auth-app --data bundle_id=com.example.authapp --data auth_enabled=true --data auth_provider=mock'
+            expected_slug: auth-app
+            expected_bundle_id: com.example.authapp
+            expected_screen: 'Sign in to continue'
+          - name: eas-disabled
+            args: '--data project_name="No EAS App" --data project_slug=no-eas-app --data bundle_id=com.example.noeasapp --data enable_eas=false'
+            expected_slug: no-eas-app
+            expected_bundle_id: com.example.noeasapp
+            expected_screen: 'Sign in to continue'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Reject tracked cw session files
+        shell: bash
+        run: |
+          set -e
+          tracked=$(git ls-files --cached -- '.claude/cw-context.json*')
+          if [ -n "$tracked" ]; then
+            printf '%s\n' "$tracked"
+            echo 'Untrack these files with git rm --cached before merging.'
+            exit 1
+          fi
+      - name: Require generated quality gates to pass
+        if: ${{ needs.generated.result != 'success' }}
+        run: |
+          echo "Generated project gates finished with status: ${{ needs.generated.result }}"
+          exit 1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install Copier
+        run: python -m pip install copier
+      - name: Templatize
+        run: bash scripts/templatize.sh
+      - name: Create clean production destination
+        shell: bash
+        run: |
+          set -euo pipefail
+          project="$(mktemp -d "$RUNNER_TEMP/mobile-template-boot-${{ matrix.config.name }}.XXXXXX")"
+          if [ -n "$(find "$project" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+            echo 'mktemp destination is not empty'
+            exit 1
+          fi
+          printf 'MOBILE_TEMPLATE_PROJECT=%s\n' "$project" >> "$GITHUB_ENV"
+      - name: Generate project for production boot (${{ matrix.config.name }})
+        shell: bash
+        env:
+          TEMPLATE_VALIDATE_STRICT: '1'
+        run: |
+          set -euo pipefail
+          copier copy .templatized "$MOBILE_TEMPLATE_PROJECT" --trust --defaults ${{ matrix.config.args }}
+      - name: Verify production project isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$MOBILE_TEMPLATE_PROJECT"
+          test -f .env
+          cmp -s .env.example .env
+          test -s package-lock.json
+          test -x node_modules/.bin/expo
+          git_root="$(git -C "$MOBILE_TEMPLATE_PROJECT" rev-parse --show-toplevel)"
+          test "$git_root" = "$MOBILE_TEMPLATE_PROJECT"
+          git -C "$MOBILE_TEMPLATE_PROJECT" rev-parse --verify HEAD >/dev/null
+          remote_output="$(git -C "$MOBILE_TEMPLATE_PROJECT" remote)"
+          if [ -n "$remote_output" ]; then
+            printf 'Generated project unexpectedly has remotes:\n%s\n' "$remote_output"
+            exit 1
+          fi
+      - name: Verify production package id
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$MOBILE_TEMPLATE_PROJECT"
+          node -e 'const app = require("./app.json").expo; const [slug, bundleId] = process.argv.slice(1); if (app.slug !== slug || app.ios.bundleIdentifier !== bundleId || app.android.package !== bundleId) { console.error({ actualSlug: app.slug, actualIos: app.ios.bundleIdentifier, actualAndroid: app.android.package, slug, bundleId }); process.exit(1) }' '${{ matrix.config.expected_slug }}' '${{ matrix.config.expected_bundle_id }}'
+          MOBILE_TEMPLATE_PACKAGE_ID="$(node -p 'require("./app.json").expo.android.package')"
+          printf 'MOBILE_TEMPLATE_PACKAGE_ID=%s\n' "$MOBILE_TEMPLATE_PACKAGE_ID" >> "$GITHUB_ENV"
+      - name: Export production iOS bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$MOBILE_TEMPLATE_PROJECT"
+          ios_export_dir="$(mktemp -d "$RUNNER_TEMP/mobile-template-${{ matrix.config.name }}-ios.XXXXXX")"
+          ./node_modules/.bin/expo export --platform ios --output-dir "$ios_export_dir"
+          ios_bundle="$(find "$ios_export_dir" -type f \
+            \( -name '*.js' -o -name '*.hbc' -o -name '*.jsbundle' \) \
+            -size +0c -print -quit)"
+          if [ -z "$ios_bundle" ]; then
+            echo 'Expo iOS export did not produce a nonempty JavaScript bundle'
+            exit 1
+          fi
+          printf 'iOS bundle: %s\n' "$ios_bundle"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install pinned Android image and require KVM
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          ls -l /dev/kvm
+          id
+          test -c /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+          printf 'y\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\n' | sdkmanager --licenses >/dev/null
+          sdkmanager \
+            'platform-tools' \
+            'platforms;android-36' \
+            'build-tools;36.0.0' \
+            'emulator' \
+            'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'ANDROID_AVD_HOME=%s\n' "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          avdmanager create avd --force --name mobile-template-api-36 \
+            --package 'system-images;android-36;google_apis;x86_64' \
+            --device pixel_2
+          test -s "$ANDROID_AVD_HOME/mobile-template-api-36.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx mobile-template-api-36
+      - name: Build Android release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$MOBILE_TEMPLATE_PROJECT"
+          ./node_modules/.bin/expo prebuild --platform android --no-install --non-interactive
+          # Expo's 512m Metaspace default runs out in KSP and lintVital. The
+          # Kotlin daemon inherits these JVM arguments.
+          (cd android && bash ./gradlew --no-daemon --stacktrace '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g' assembleRelease)
+          apk="$MOBILE_TEMPLATE_PROJECT/android/app/build/outputs/apk/release/app-release.apk"
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+      - name: Boot Android release app and verify entry screen
+        shell: bash
+        env:
+          EXPECTED_SCREEN_MARKER: ${{ matrix.config.expected_screen }}
+        run: |
+          set -Eeuo pipefail
+          serial=emulator-5554
+          apk="$MOBILE_TEMPLATE_PROJECT/android/app/build/outputs/apk/release/app-release.apk"
+          emulator_log="$RUNNER_TEMP/mobile-template-${{ matrix.config.name }}-emulator.log"
+          ui_dump="$RUNNER_TEMP/mobile-template-${{ matrix.config.name }}-window.xml"
+
+          "$ANDROID_HOME/emulator/emulator" -avd mobile-template-api-36 \
+            -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot \
+            -wipe-data -gpu swiftshader_indirect -accel on > "$emulator_log" 2>&1 &
+          emulator_pid=$!
+
+          finish() {
+            status=$?
+            trap - EXIT
+            set +e
+            if [ "$status" -ne 0 ]; then
+              echo 'Android emulator or app validation failed; scoped diagnostics follow.'
+              timeout 10s adb -s "$serial" logcat -d -t 250 -s AndroidRuntime:E ActivityTaskManager:E
+              timeout 10s adb -s "$serial" shell dumpsys activity activities
+              tail -n 150 "$emulator_log"
+            fi
+            timeout 20s adb -s "$serial" emu kill >/dev/null 2>&1
+            kill_status=$?
+            if [ "$kill_status" -ne 0 ]; then
+              kill "$emulator_pid"
+            fi
+            wait "$emulator_pid" >/dev/null 2>&1
+            wait_status=$?
+            if [ "$status" -eq 0 ] && [ "$kill_status" -ne 0 ]; then
+              status=$kill_status
+            fi
+            if [ "$status" -eq 0 ] && [ "$wait_status" -ne 0 ]; then
+              status=$wait_status
+            fi
+            exit "$status"
+          }
+          trap finish EXIT
+
+          timeout 120s adb -s "$serial" wait-for-device
+          boot_deadline=$((SECONDS + 180))
+          boot_state=''
+          while (( SECONDS < boot_deadline )); do
+            if boot_state="$(timeout 10s adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"; then
+              if [ "$boot_state" = '1' ]; then
+                break
+              fi
+            fi
+            sleep 2
+          done
+          if [ "$boot_state" != '1' ]; then
+            echo 'Android emulator did not finish booting within 180 seconds.'
+            exit 1
+          fi
+
+          adb -s "$serial" logcat -c
+          timeout 120s adb -s "$serial" install "$apk"
+          timeout 30s adb -s "$serial" shell monkey -p "$MOBILE_TEMPLATE_PACKAGE_ID" 1
+
+          app_deadline=$((SECONDS + 120))
+          while (( SECONDS < app_deadline )); do
+            if timeout 15s adb -s "$serial" shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 && \
+              timeout 15s adb -s "$serial" exec-out cat /sdcard/window.xml > "$ui_dump"; then
+              if python3 - "$ui_dump" "$MOBILE_TEMPLATE_PACKAGE_ID" "$EXPECTED_SCREEN_MARKER" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          dump_path, expected_package, expected_marker = sys.argv[1:]
+          root = ET.parse(dump_path).getroot()
+          ready = any(
+              node.attrib.get("package") == expected_package
+              and expected_marker in (
+                  node.attrib.get("text", "") + node.attrib.get("content-desc", "")
+              )
+              for node in root.iter("node")
+          )
+          sys.exit(0 if ready else 1)
+          PY
+              then
+                printf 'Ready: package %s rendered %s\n' \
+                  "$MOBILE_TEMPLATE_PACKAGE_ID" "$EXPECTED_SCREEN_MARKER"
+                exit 0
+              fi
+            fi
+            if timeout 10s adb -s "$serial" logcat -d -s AndroidRuntime:E \
+              | grep -A2 -F 'FATAL EXCEPTION' \
+              | grep -F "Process: $MOBILE_TEMPLATE_PACKAGE_ID,"; then
+              echo 'Android app crashed before reaching its expected screen.'
+              exit 1
+            fi
+            sleep 3
+          done
+          printf 'App did not render package %s with marker %s within 120 seconds.\n' \
+            "$MOBILE_TEMPLATE_PACKAGE_ID" "$EXPECTED_SCREEN_MARKER"
+          exit 1
