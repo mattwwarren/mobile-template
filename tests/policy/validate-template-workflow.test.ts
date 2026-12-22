@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+// Shell no-op fallbacks that swallow a failure (`|| true`, `|| :`, `|| exit 0`,
+// `|| return 0`). `|| continue` and JavaScript `||` inside `node -e` stay allowed.
+const ERROR_SUPPRESSION = /\|\|\s*(?:true|:|exit\s+0|return\s+0)(?=\s*(?:$|;|\)|&&|\|\||#))/m
+
 describe('validate-template.yml workflow policy', () => {
   const projectRoot = join(__dirname, '../..')
   const workflowPath = join(projectRoot, '.github/workflows/validate-template.yml')
@@ -138,6 +142,7 @@ describe('validate-template.yml workflow policy', () => {
         'copier copy "$TEMPLATE_REPO" "$MOBILE_TEMPLATE_PROJECT" --vcs-ref=HEAD --trust --defaults'
       )
       expect(copyStep).toContain(workflowExpression('matrix.config.args'))
+      expect(copyStep).not.toMatch(/\|\||cp -r|rsync|\bcopier copy \.\s/)
       expect(generatedJob.match(/TEMPLATE_VALIDATE_STRICT/g)).toHaveLength(1)
       expect(generatedJob).not.toMatch(/^\s+run: npm install$/m)
       expect(validateJob).toContain('needs: generated')
@@ -268,7 +273,7 @@ describe('validate-template.yml workflow policy', () => {
         const step = generatedStep(name)
         expect(step).not.toBe('')
         expect(step).not.toMatch(/^\s+(?:- )?if:/m)
-        expect(step).not.toContain('|| true')
+        expect(step).not.toMatch(ERROR_SUPPRESSION)
         expect(step).not.toContain('set +e')
       }
       const conditionalSteps = generatedJob
@@ -297,7 +302,7 @@ describe('validate-template.yml workflow policy', () => {
       const allSteps = jobSteps(generatedJob)
       expect(allSteps).not.toEqual([])
       for (const step of allSteps) {
-        expect(step).not.toContain('|| true')
+        expect(step).not.toMatch(ERROR_SUPPRESSION)
         // Why: the update test captures grep's exit status, where 1 means no conflict markers.
         if (step.split('\n')[0] !== '      - name: Verify previous-tag Copier update') {
           expect(step).not.toContain('set +e')
@@ -372,13 +377,13 @@ describe('validate-template.yml workflow policy', () => {
       for (const step of guardedSteps) {
         expect(step).not.toBe('')
         expect(step).not.toMatch(/^\s+(?:- )?if:/m)
-        expect(step).not.toContain('|| true')
+        expect(step).not.toMatch(ERROR_SUPPRESSION)
         expect(step).not.toContain('set +e')
       }
       const allSteps = jobSteps(validateJob)
       expect(allSteps).not.toEqual([])
       for (const step of allSteps) {
-        expect(step).not.toContain('|| true')
+        expect(step).not.toMatch(ERROR_SUPPRESSION)
         expect(step.replace(cleanup, cleanup.replace(/^ +set \+e$/m, ''))).not.toContain('set +e')
       }
 
