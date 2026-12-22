@@ -40,6 +40,7 @@ describe('validate-template.yml workflow policy', () => {
   )
   const ciWorkflowText = readFileSync(join(projectRoot, '.github/workflows/ci.yml'), 'utf-8')
   const readmeText = readFileSync(join(projectRoot, 'README.md'), 'utf-8')
+  const claudeText = readFileSync(join(projectRoot, 'CLAUDE.md'), 'utf-8')
   const remoteCopierCommand =
     'copier copy gh:mattwwarren/mobile-template --vcs-ref copier ./my-mobile-app --trust'
 
@@ -73,6 +74,61 @@ describe('validate-template.yml workflow policy', () => {
       const scheduleMatch = workflowTriggers(workflowText).match(/^ {2}schedule:\n((?: {4}.*\n)+)/m)
       expect(scheduleMatch).not.toBeNull()
       expect(scheduleMatch?.[1]).toMatch(/cron:\s*['"].+['"]/)
+    })
+  })
+
+  describe('Expo dependency drift gate', () => {
+    it('runs `expo install --check` in at least one step', () => {
+      expect(workflowText).toMatch(/run:\s*.*expo install --check/)
+    })
+  })
+
+  describe('Copier Python Ruff gate', () => {
+    const ruffVersion = '0.14.10'
+    const installStepIndex = generatedJob.indexOf('      - name: Install Copier')
+    const ruffStepIndex = generatedJob.indexOf('      - name: Check Copier Python files with Ruff')
+    const nextStepIndex = generatedJob.indexOf('\n      - ', ruffStepIndex + 1)
+    const installStep = generatedStep('Install Copier')
+    const ruffStep = generatedJob.slice(ruffStepIndex, nextStepIndex)
+    const ruffRun = ruffStep.slice(ruffStep.indexOf('        run: |\n'))
+    const templatizeIndex = generatedJob.indexOf('      - name: Templatize')
+    const qualitySection = claudeText.slice(claudeText.indexOf('## Zero Violations Policy'))
+
+    it('runs on the default matrix leg after uv install and before Templatize', () => {
+      expect(installStepIndex).toBeGreaterThanOrEqual(0)
+      expect(installStep).toContain('python -m pip install copier pyyaml uv')
+      expect(ruffStepIndex).toBeGreaterThan(installStepIndex)
+      expect(templatizeIndex).toBeGreaterThan(ruffStepIndex)
+      expect(ruffStep).toMatch(/^ {6}- name: Check Copier Python files with Ruff$/m)
+      expect(ruffStep).toMatch(/^[ \t]+if: matrix\.config\.name == 'default'$/m)
+      expect(ruffStep).toContain('shell: bash')
+      expect(ruffStep).toContain('RUFF_CACHE_DIR: ${{ runner.temp }}/ruff')
+      const checkCommand = `          uvx ruff@${ruffVersion} check _tasks.py "\${extra[@]}"`
+      const formatCommand = `          uvx ruff@${ruffVersion} format --check _tasks.py "\${extra[@]}"`
+      expect(ruffRun).toContain('          set -euo pipefail')
+      expect(ruffRun).toMatch(
+        /extra=\(\)\n[ \t]*if \[\[ -f tests\/test_tasks\.py \]\]; then\n[ \t]*extra\+=\(tests\/test_tasks\.py\)\n[ \t]*fi/
+      )
+      expect(ruffRun.match(/extra\+=/g)).toHaveLength(1)
+      expect(ruffRun.split('\n').filter((line) => /^[ \t]+uvx ruff@/.test(line))).toEqual([
+        checkCommand,
+        formatCommand,
+      ])
+      expect(ruffStep).not.toMatch(/continue-on-error:|working-directory:/)
+      expect(errorSuppression(ruffStep)).toEqual([])
+      expect(ruffRun).not.toMatch(/set \+e|\|\|\s*(?:true|:)(?:\s|$)/)
+    })
+
+    it('documents the pinned commands and uvx prerequisite under quality gates', () => {
+      expect(qualitySection).toContain(`uvx ruff@${ruffVersion} check _tasks.py`)
+      expect(qualitySection).toContain(`uvx ruff@${ruffVersion} format --check _tasks.py`)
+      expect(qualitySection).toContain(
+        'Append `tests/test_tasks.py` to both commands when that file exists.'
+      )
+      expect(qualitySection).toContain('The `validate-template` workflow installs `uv`')
+      expect(qualitySection).toMatch(
+        /`uv run ruff` cannot\s+resolve Ruff as a project dependency\./
+      )
     })
   })
 
@@ -303,6 +359,7 @@ describe('validate-template.yml workflow policy', () => {
         .filter((step) => /^ {6}(?:- | {2})if:/m.test(step))
         .map((step) => step.split('\n')[0])
       expect(conditionalSteps).toEqual([
+        '      - name: Check Copier Python files with Ruff',
         '      - name: Verify previous-tag Copier update',
         '      - name: Verify EAS config present',
         '      - name: Verify EAS config absent',
