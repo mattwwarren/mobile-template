@@ -130,6 +130,7 @@ describe('validate-template.yml workflow policy', () => {
       expect(destinationStep).toContain("printf 'MOBILE_TEMPLATE_PROJECT=%s")
       expect(destinationStep).toContain('"$project" >> "$GITHUB_ENV"')
       expect(copyStep).toContain("TEMPLATE_VALIDATE_STRICT: '1'")
+      expect(copyStep).toContain('set -euo pipefail')
       expect(copyStep).toContain(
         'copier copy "$TEMPLATE_REPO" "$MOBILE_TEMPLATE_PROJECT" --vcs-ref=HEAD --trust --defaults'
       )
@@ -252,6 +253,30 @@ describe('validate-template.yml workflow policy', () => {
       ]) {
         expect(generatedStep(name)).toContain('cd "$MOBILE_TEMPLATE_PROJECT" &&')
       }
+      for (const name of [
+        'Check Expo dependency alignment',
+        'Lint generated project',
+        'Typecheck generated project',
+        'Verify generated TypeScript scope',
+        'Test generated project with coverage',
+      ]) {
+        const step = generatedStep(name)
+        expect(step).not.toBe('')
+        expect(step).not.toMatch(/^\s+(?:- )?if:/m)
+        expect(step).not.toContain('|| true')
+        expect(step).not.toContain('set +e')
+      }
+      const conditionalSteps = generatedJob
+        .split(/\n(?= {6}- )/)
+        .slice(1)
+        .filter((step) => /^ {6}(?:- | {2})if:/m.test(step))
+        .map((step) => step.split('\n')[0])
+      expect(conditionalSteps).toEqual([
+        '      - name: Verify previous-tag Copier update',
+        '      - name: Verify EAS config present',
+        '      - name: Verify EAS config absent',
+        '      - name: Validate updated default project',
+      ])
       const reinstallPattern = /\bnpm\s+(?:install|i|ci)\b|\bnpx\s+expo\s+install\b/
       // The update-test project is the only place a second install is legitimate.
       const reinstallingSteps = generatedJob
