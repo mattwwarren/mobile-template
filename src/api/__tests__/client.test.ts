@@ -8,7 +8,6 @@ jest.mock('expo-secure-store', () => ({
 }))
 
 import {
-  ApiError,
   clearMockAuthToken,
   fetchApi,
   getApiAuthToken,
