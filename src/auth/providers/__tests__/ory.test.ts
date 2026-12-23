@@ -719,3 +719,108 @@ describe('Ory provider — gateway credential', () => {
     expect(await sentAuthorization()).toBeNull()
   })
 })
+
+describe('Ory provider — revalidation after a gateway 401', () => {
+  async function mountSignedIn() {
+    SecureStore.getItemAsync.mockResolvedValue(STORED_TOKEN)
+    mockOry.toSession.mockResolvedValueOnce(SESSION)
+    const mounted = await mountProvider()
+    mockNativeFetch.mockResolvedValue({ ok: false, status: 401, statusText: 'Unauthorized' })
+    return mounted
+  }
+
+  async function gatewayRejects(): Promise<void> {
+    await act(async () => {
+      await expect(fetchApi('/protected')).rejects.toMatchObject({ status: 401 })
+    })
+  }
+
+  it.each([
+    [
+      '403',
+      () => mockOry.toSession.mockRejectedValueOnce(responseError(403)),
+      'Access to your session was denied. Contact your administrator.',
+    ],
+    [
+      'network failure',
+      () =>
+        mockOry.toSession.mockRejectedValueOnce(
+          Object.assign(new Error('network down'), { name: 'FetchError' })
+        ),
+      'Unable to verify your session right now. Please try again.',
+    ],
+    [
+      '503',
+      () => mockOry.toSession.mockRejectedValueOnce(responseError(503)),
+      'Unable to verify your session right now. Please try again.',
+    ],
+    [
+      'malformed response',
+      () => mockOry.toSession.mockResolvedValueOnce({ id: 'session-without-identity' }),
+      'Unable to verify your session. Please try again.',
+    ],
+  ])('keeps the user and token on a %s', async (_name, arrange, message) => {
+    const { result } = await mountSignedIn()
+    arrange()
+
+    await gatewayRejects()
+
+    expect(mockOry.toSession).toHaveBeenCalledTimes(2)
+    expect(result.current.error?.message).toBe(message)
+    expect(result.current.user?.id).toBe('identity-1')
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledTimes(0)
+  })
+
+  it('ends the session when Kratos reports it inactive', async () => {
+    const { result } = await mountSignedIn()
+    mockOry.toSession.mockResolvedValueOnce({ ...SESSION, active: false })
+
+    await gatewayRejects()
+
+    expect(result.current.user).toBeNull()
+    expect(result.current.error?.message).toBe('Your session has ended. Please sign in again.')
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledTimes(1)
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(AUTH_TOKEN_KEY)
+  })
+
+  it('clears an earlier verification error once the session verifies again', async () => {
+    const { result } = await mountSignedIn()
+    mockOry.toSession.mockRejectedValueOnce(responseError(503)).mockResolvedValueOnce(SESSION)
+
+    await gatewayRejects()
+    expect(result.current.error?.message).toBe(
+      'Unable to verify your session right now. Please try again.'
+    )
+    await gatewayRejects()
+
+    expect(result.current.error).toBeNull()
+    expect(result.current.user?.id).toBe('identity-1')
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledTimes(0)
+  })
+
+  it('signs out and reports a token that cannot be removed', async () => {
+    const { result } = await mountSignedIn()
+    SecureStore.deleteItemAsync.mockRejectedValue(new Error('storage canary'))
+    mockOry.toSession.mockRejectedValueOnce(responseError(401))
+
+    await gatewayRejects()
+
+    expect(result.current.user).toBeNull()
+    expect(result.current.error?.message).toBe(
+      'Your session has ended, but the saved session could not be removed from this device.'
+    )
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats an inactive session on restore as signed out without an error', async () => {
+    SecureStore.getItemAsync.mockResolvedValue(STORED_TOKEN)
+    mockOry.toSession.mockResolvedValue({ ...SESSION, active: false })
+
+    const { result } = await mountProvider()
+
+    expect(result.current.user).toBeNull()
+    expect(result.current.error).toBeNull()
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledTimes(1)
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(AUTH_TOKEN_KEY)
+  })
+})
