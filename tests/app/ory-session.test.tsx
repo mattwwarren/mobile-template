@@ -233,6 +233,32 @@ describe('Ory session feedback in app routes', () => {
     return rendered
   }
 
+  it('replaces the route and clears the cache once on Ory Sign Out', async () => {
+    const clearQueryClient = jest.spyOn(queryClient, 'clear')
+    mockOry.performNativeLogout.mockResolvedValue(undefined)
+
+    await signOutFromSettings()
+    await act(async () => {})
+
+    expect(router.replace).toHaveBeenCalledTimes(1)
+    expect(clearQueryClient).toHaveBeenCalledTimes(1)
+  })
+
+  // No root observer: Settings owns the redirect for every other provider.
+  it('replaces the route from Settings on mock-provider Sign Out', async () => {
+    process.env.EXPO_PUBLIC_AUTH_PROVIDER = 'mock'
+    await render(
+      <AuthProvider>
+        <SettingsScreen />
+      </AuthProvider>
+    )
+
+    await fireEvent.press(screen.getByText('Sign Out'))
+
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'))
+    expect(router.replace).toHaveBeenCalledTimes(1)
+  })
+
   it('shows no warning on login after a successful logout', async () => {
     mockOry.performNativeLogout.mockResolvedValue(undefined)
     const { rerender } = await signOutFromSettings()
