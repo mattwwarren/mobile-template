@@ -99,7 +99,9 @@ export function resolveGatewayRequestUrl(baseUrl: string | undefined, endpoint: 
 
   let resolved: URL
   try {
-    resolved = new URL(endpoint.slice(1), `${base.sdkBasePath}/`)
+    // Concatenated, not resolved as a relative reference: `items:batchGet`
+    // would parse as a scheme.
+    resolved = new URL(`${base.sdkBasePath}${endpoint}`)
   } catch {
     throw new NativeTransportError('blocked')
   }

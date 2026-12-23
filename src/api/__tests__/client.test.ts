@@ -157,6 +157,17 @@ describe('fetchApi', () => {
     })
 
     it.each([
+      ['https://gateway.example.test/prefix', 'https://gateway.example.test/prefix/items:batchGet'],
+      ['https://gateway.example.test', 'https://gateway.example.test/items:batchGet'],
+    ])('allows a colon in the first path segment under %s', async (baseUrl, expected) => {
+      process.env.EXPO_PUBLIC_API_URL = baseUrl
+
+      await fetchApi('/items:batchGet')
+
+      expect(mockNativeFetch).toHaveBeenCalledWith(expected, expect.any(Object))
+    })
+
+    it.each([
       '//attacker.example/path',
       'https://attacker.example/path',
       '/items/../admin',
