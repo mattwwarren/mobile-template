@@ -319,7 +319,7 @@ describe('Ory gate script', () => {
     const result = runGate()
 
     expect(result.stdout).toBe(
-      'ORY_GATE_FAIL reason=test_entry_conflict\n' + summary('fail', () => 'not_run', 'unknown')
+      `ORY_GATE_FAIL reason=test_entry_conflict\n${summary('fail', () => 'not_run', 'unknown')}`
     )
     expect(readFileSync(stagedEntry(), 'utf8')).toBe('project route')
   })
