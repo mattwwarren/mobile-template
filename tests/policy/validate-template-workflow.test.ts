@@ -233,6 +233,7 @@ describe('validate-template.yml workflow policy', () => {
         "EXPO_PUBLIC_AUTH_PROVIDER={{ 'ory' if auth_enabled and auth_provider == 'ory' else 'mock' }}"
       )
       const step = generatedStep('Verify enabled auth without a provider renders mock')
+      expect(step).toContain('--data project_name="No Provider App"')
       expect(step).toContain('--data auth_enabled=true --data auth_provider=none')
       expect(step).toContain("grep -Fx 'EXPO_PUBLIC_AUTH_PROVIDER=mock'")
     })
@@ -393,6 +394,7 @@ describe('validate-template.yml workflow policy', () => {
         .map((step) => step.split('\n')[0])
       expect(conditionalSteps).toEqual([
         '      - name: Check Copier Python files with Ruff',
+        '      - name: Verify enabled auth without a provider renders mock',
         '      - name: Verify previous-tag Copier update',
         '      - name: Verify EAS config present',
         '      - name: Verify EAS config absent',

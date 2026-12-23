@@ -285,7 +285,7 @@ jobs:
         run: |
           set -euo pipefail
           none_project="$(mktemp -d "$RUNNER_TEMP/mobile-template-auth-none.XXXXXX")"
-          copier copy "$TEMPLATE_REPO" "$none_project" --vcs-ref=HEAD --trust --defaults --skip-tasks --data auth_enabled=true --data auth_provider=none
+          copier copy "$TEMPLATE_REPO" "$none_project" --vcs-ref=HEAD --trust --defaults --skip-tasks --data project_name="No Provider App" --data auth_enabled=true --data auth_provider=none
           grep -Fx 'EXPO_PUBLIC_AUTH_PROVIDER=mock' "$none_project/.env.example"
       - name: Verify previous-tag Copier update
         if: matrix.config.name == 'default'
