@@ -279,6 +279,14 @@ jobs:
                   raise SystemExit(f"{key}: expected {value!r}, got {environment.get(key)!r}")
           print(f"Verified Copier answers from {answers['_src_path']} at {answers['_commit']}")
           PY
+      - name: Verify enabled auth without a provider renders mock
+        if: matrix.config.name == 'default'
+        shell: bash
+        run: |
+          set -euo pipefail
+          none_project="$(mktemp -d "$RUNNER_TEMP/mobile-template-auth-none.XXXXXX")"
+          copier copy "$TEMPLATE_REPO" "$none_project" --vcs-ref=HEAD --trust --defaults --skip-tasks --data auth_enabled=true --data auth_provider=none
+          grep -Fx 'EXPO_PUBLIC_AUTH_PROVIDER=mock' "$none_project/.env.example"
       - name: Verify previous-tag Copier update
         if: matrix.config.name == 'default'
         shell: bash

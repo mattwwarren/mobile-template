@@ -227,6 +227,16 @@ describe('validate-template.yml workflow policy', () => {
       }
     })
 
+    it('renders mock for enabled auth without an implemented provider', () => {
+      const templatize = readFileSync(join(projectRoot, 'scripts/templatize.sh'), 'utf-8')
+      expect(templatize).toContain(
+        "EXPO_PUBLIC_AUTH_PROVIDER={{ 'ory' if auth_enabled and auth_provider == 'ory' else 'mock' }}"
+      )
+      const step = generatedStep('Verify enabled auth without a provider renders mock')
+      expect(step).toContain('--data auth_enabled=true --data auth_provider=none')
+      expect(step).toContain("grep -Fx 'EXPO_PUBLIC_AUTH_PROVIDER=mock'")
+    })
+
     it('creates one fresh destination outside the checkout and uses strict Copier setup', () => {
       const destinationStep = generatedStep('Create clean destination')
       const copyStep = generatedStep(
