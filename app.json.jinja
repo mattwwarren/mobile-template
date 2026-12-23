@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "{{ project_name }}",
+    "slug": "{{ project_slug }}",
+    "scheme": "{{ project_slug }}",
+    "version": "1.0.0",
+    "platforms": ["ios", "android"],
+    "ios": { "bundleIdentifier": "{{ bundle_id }}" },
+    "android": { "package": "{{ bundle_id }}" },
+    "web": { "bundler": "metro" },
+    "plugins": ["expo-router"{% if enable_eas %}, "expo-updates"{% endif %}],
+{%- if enable_eas %}
+    "runtimeVersion": { "policy": "fingerprint" },
+{%- endif %}
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}
