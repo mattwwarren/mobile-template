@@ -224,4 +224,65 @@ describe('Ory gate script', () => {
     expect(result.stdout).not.toContain('ORY_GATE_PASS phase=invited')
     expect(existsSync(join(project, 'app/ory-session-test.tsx'))).toBe(false)
   })
+
+  const stagedEntry = () => join(project, 'app/ory-session-test.tsx')
+
+  it('stages the test entry for the typecheck and removes it after a failed build step', () => {
+    stub(
+      join(root, 'bin/npm'),
+      'npm',
+      `process.exit(fs.existsSync('app/ory-session-test.tsx') ? 1 : 2)`
+    )
+
+    const result = runGate()
+
+    expect(result.status).toBe(1)
+    expect(result.stdout).toBe('ORY_GATE_FAIL reason=step_failed step=typecheck\n')
+    expect(calls('npm')[0]?.args).toEqual(['run', 'typecheck'])
+    expect(calls('expo')).toEqual([])
+    expect(existsSync(stagedEntry())).toBe(false)
+  })
+
+  it('refuses to overwrite, and keeps, an existing route of the same name', () => {
+    write(stagedEntry(), 'project route')
+
+    const result = runGate()
+
+    expect(result.stdout).toBe('ORY_GATE_FAIL reason=test_entry_conflict\n')
+    expect(readFileSync(stagedEntry(), 'utf8')).toBe('project route')
+  })
+
+  it.each([
+    ['a missing input', { ORY_GATE_DRIVER: '' }, 'missing_inputs'],
+    ['a traversal path', { ORY_GATE_PROTECTED_PATH: '/a/../b' }, 'invalid_relative_path'],
+    ['a cleartext base', { EXPO_PUBLIC_API_URL: 'http://gateway.example.test' }, 'invalid_base'],
+  ])('stops before staging on %s', (_name, overrides, reason) => {
+    const result = runGate(overrides)
+
+    expect(result.stdout).toBe(`ORY_GATE_FAIL reason=${reason}\n`)
+    expect(calls('npm')).toEqual([])
+    expect(existsSync(stagedEntry())).toBe(false)
+  })
+
+  it('rejects a scheme that the device shell could interpret', () => {
+    write(
+      join(project, 'app.json'),
+      JSON.stringify({ expo: { scheme: "a';reboot;'", android: { package: 'com.example.app' } } })
+    )
+
+    const result = runGate()
+
+    expect(result.stdout).toBe('ORY_GATE_FAIL reason=generated_project_invalid\n')
+    expect(calls('adb')).toEqual([])
+  })
+
+  it('fails a phase whose driver reports no pass marker', () => {
+    stub(join(root, 'bin/driver'), 'driver')
+
+    const result = runGate()
+
+    expect(result.status).toBe(1)
+    expect(result.stdout).toBe('ORY_GATE_FAIL reason=skipped_or_unexpected_phase step=disabled\n')
+    expect(existsSync(stagedEntry())).toBe(false)
+  })
 })
