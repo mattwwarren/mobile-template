@@ -540,6 +540,7 @@ jobs:
           cd "$MOBILE_TEMPLATE_PROJECT"
           test -f .env
           cmp -s .env.example .env
+          grep -Fx 'EXPO_PUBLIC_AUTH_PROVIDER=${{ matrix.config.auth_provider }}' .env
           test -s package-lock.json
           test -x node_modules/.bin/expo
           git_root="$(git -C "$MOBILE_TEMPLATE_PROJECT" rev-parse --show-toplevel)"

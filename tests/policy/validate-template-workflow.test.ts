@@ -292,6 +292,9 @@ describe('validate-template.yml workflow policy', () => {
       expect(destinationStep).toContain("printf 'MOBILE_TEMPLATE_PROJECT=%s")
       expect(destinationStep).toContain('"$project" >> "$GITHUB_ENV"')
       expect(isolationStep).toContain('cmp -s .env.example .env')
+      expect(isolationStep).toContain(
+        `grep -Fx 'EXPO_PUBLIC_AUTH_PROVIDER=${workflowExpression('matrix.config.auth_provider')}' .env`
+      )
       expect(isolationStep).toContain('test -s package-lock.json')
       expect(isolationStep).toContain('remote_output="$(git -C "$MOBILE_TEMPLATE_PROJECT" remote)"')
       expect(isolationStep).toContain('if [ -n "$remote_output" ]; then')
