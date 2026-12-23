@@ -1,6 +1,11 @@
 // Exercises the native gate entry. Excluded from generated projects together with
 // tests/native/ory-session.tsx (see EXCLUDE_PATTERNS in scripts/templatize.sh).
-const mockOry = { toSession: jest.fn(), performNativeLogout: jest.fn() }
+const mockOry = {
+  toSession: jest.fn(),
+  createNativeLoginFlow: jest.fn(),
+  updateLoginFlow: jest.fn(),
+  performNativeLogout: jest.fn(),
+}
 const mockParams: { step?: string; run?: string } = {}
 const mockNativeFetch = jest.fn()
 
@@ -20,6 +25,7 @@ jest.mock('expo-secure-store', () => ({
 import { act, render, screen, waitFor } from '@testing-library/react-native'
 import { AuthProvider } from '@/auth'
 import { createOryProvider, resetOryAuth } from '@/auth/providers/ory'
+import fixture from '../integration/fixtures/kratos-native.json'
 import OrySessionGateScreen from '../native/ory-session'
 
 const SecureStore = jest.requireMock('expo-secure-store') as {
@@ -143,6 +149,27 @@ describe('Ory native gate entry', () => {
     const log = await openStep('disabled')
 
     await expectMarker(log, 'unexpected_state')
+  })
+
+  it('reports a disabled login rejected by Kratos', async () => {
+    mockOry.createNativeLoginFlow.mockResolvedValue({ id: 'flow-1' })
+    const { status, body } = fixture.captures.password_submit_disabled_identity
+    mockOry.updateLoginFlow.mockRejectedValue(
+      Object.assign(new Error('Response returned an error code'), {
+        name: 'ResponseError',
+        response: { status, json: () => Promise.resolve(body) },
+      })
+    )
+    const provider = createOryProvider()
+    await act(async () => {
+      await expect(
+        provider.login({ email: 'ada@example.com', password: 'password-canary' })
+      ).rejects.toThrow()
+    })
+
+    const log = await openStep('disabled')
+
+    await expectMarker(log, 'disabled_rejected')
   })
 
   it('reports another identity', async () => {
