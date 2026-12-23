@@ -1,6 +1,6 @@
 // Exercises the native gate entry. Excluded from generated projects together with
 // tests/native/ory-session.tsx (see EXCLUDE_PATTERNS in scripts/templatize.sh).
-const mockOry = { toSession: jest.fn() }
+const mockOry = { toSession: jest.fn(), performNativeLogout: jest.fn() }
 const mockParams: { step?: string; run?: string } = {}
 const mockNativeFetch = jest.fn()
 
@@ -17,9 +17,9 @@ jest.mock('expo-secure-store', () => ({
   deleteItemAsync: jest.fn(),
 }))
 
-import { render, screen, waitFor } from '@testing-library/react-native'
+import { act, render, screen, waitFor } from '@testing-library/react-native'
 import { AuthProvider } from '@/auth'
-import { resetOryAuth } from '@/auth/providers/ory'
+import { createOryProvider, resetOryAuth } from '@/auth/providers/ory'
 import OrySessionGateScreen from '../native/ory-session'
 
 const SecureStore = jest.requireMock('expo-secure-store') as {
@@ -152,5 +152,67 @@ describe('Ory native gate entry', () => {
     const log = await openStep('session')
 
     await expectMarker(log, 'identity_mismatch')
+  })
+
+  it('reports a clean signed-out state after a relaunch', async () => {
+    const log = await openStep('signed_out')
+
+    await expectMarker(log, 'signed_out')
+  })
+
+  it('reports the signed-in identity', async () => {
+    signedIn()
+
+    const log = await openStep('signed_in')
+
+    await expectMarker(log, 'signed_in')
+  })
+
+  it('reports an unconfirmed logout warning', async () => {
+    signedIn()
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    mockOry.performNativeLogout.mockRejectedValue(responseError(500))
+    const provider = createOryProvider()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      SecureStore.deleteItemAsync.mockImplementation(async () => {
+        SecureStore.getItemAsync.mockResolvedValue(null)
+      })
+      await provider.logout()
+    })
+
+    const log = await openStep('logout_unconfirmed')
+
+    await expectMarker(log, 'logout_unconfirmed')
+  })
+
+  it.each([
+    ['both reject it', 401, 401, 'old_token_rejected'],
+    ['whoami still accepts it', 200, 401, 'request_failed'],
+    ['the gateway still accepts it', 401, 200, 'request_failed'],
+  ])('checks the signed-out token where %s', async (_name, whoami, gateway, phase) => {
+    signedIn()
+    mockOry.performNativeLogout.mockResolvedValue(undefined)
+    const held = await openStep('hold_token')
+    await expectMarker(held, 'token_held')
+    held.mockRestore()
+
+    SecureStore.deleteItemAsync.mockImplementation(async () => {
+      SecureStore.getItemAsync.mockResolvedValue(null)
+    })
+    await act(async () => {
+      await createOryProvider().logout()
+    })
+    if (whoami === 401) mockOry.toSession.mockRejectedValue(responseError(401))
+    mockNativeFetch.mockResolvedValue(gateway === 401 ? UNAUTHORIZED : OK)
+
+    const log = await openStep('old_token')
+
+    await expectMarker(log, phase)
+    if (phase === 'old_token_rejected') {
+      expect(mockOry.toSession).toHaveBeenLastCalledWith({ xSessionToken: 'ory_st_redacted' })
+      const [, init] = mockNativeFetch.mock.calls.at(-1) as [string, RequestInit]
+      expect(new Headers(init.headers).get('authorization')).toBe('Bearer ory_st_redacted')
+    }
   })
 })

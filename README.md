@@ -247,25 +247,48 @@ The staged route is `app/ory-session-test.tsx`. The host opens it with
 `app.json`. The route writes one `ORY_GATE_PHASE:<phase> run=<id>` line to
 logcat (tag `ReactNativeJS`). A phase passes only when its own marker appears:
 
-- `disabled`: step `disabled`, marker `disabled_rejected`
-- `invited`: step `session`, marker `authorized_after_denial`
-- `outage`: relaunch first, step `restore_blocked`, marker `restore_blocked`
-- `recover`: relaunch first, step `session`, marker `authorized_after_denial`
-- `expire`: step `rejected`, marker `session_ended`
-- `revoke`: step `rejected`, marker `session_ended`
+Phases run in this order. "Relaunch" force-stops the app and opens it again
+first; a phase without a driver action makes no driver call.
+
+- `disabled`: action `disabled`, step `disabled`, marker `disabled_rejected`
+- `invited`: action `invited`, step `session`, marker `authorized_after_denial`
+- `invited_restore`: relaunch, step `session`, marker `authorized_after_denial`
+- `outage`: action `outage`, relaunch, step `restore_blocked`, marker `restore_blocked`
+- `recover`: action `recover`, relaunch, step `session`, marker `authorized_after_denial`
+- `expire`: action `expire`, step `rejected`, marker `session_ended`
+- `expire_restore`: relaunch, step `signed_out`, marker `signed_out`
+- `revoke`: action `revoke`, step `rejected`, marker `session_ended`
+- `revoke_restore`: relaunch, step `signed_out`, marker `signed_out`
+- `logout_failure`: action `logout-failure`, step `signed_in`, marker `signed_in`
+- `logout_failure_result`: step `logout_unconfirmed`, marker `logout_unconfirmed`
+- `logout`: action `logout`, step `hold_token`, marker `token_held`
+- `logout_result`: step `old_token`, marker `old_token_rejected`
+- `logout_restore`: relaunch, step `signed_out`, marker `signed_out`
+
+The `old_token` step keeps the signed-out token in test memory only and requires
+both Kratos `whoami` and the protected gateway route to reject it with `401`.
 
 Any other marker (`request_failed`, `identity_mismatch`, `unexpected_state`,
 `unknown_step`) fails the gate, as does no marker within 60 seconds
 (`ORY_GATE_MARKER_TIMEOUT_MS`).
 
 The host invokes the driver as
-`driver --device <serial> --action <phase> --stage <prepare|verify>`. `prepare`
+`driver --device <serial> --action <action> --stage <prepare|verify>`. `prepare`
 runs before the host opens the route: set up the server state and enter
 credentials. `verify` runs after the host has returned the app to `/`: check the
 visible text. Each call must exit zero and emit exactly one
-`ORY_GATE_DRIVER_PASS action=<phase> stage=<stage>` line. For `expire` and
-`revoke`, leave the app running and signed in after `prepare`. The gate reports
-bounded pass/fail markers only. Keep passwords and session tokens inside the
+`ORY_GATE_DRIVER_PASS action=<action> stage=<stage>` line. What each action must
+do:
+
+- `expire`, `revoke`: in `prepare`, sign in if needed, then end the server
+  session and leave the app running and signed in.
+- `logout-failure`: in `prepare`, sign in and make remote logout fail. In
+  `verify`, press Sign Out in Settings and check the warning on login.
+- `logout`: in `prepare`, restore the server, revoke the session left by
+  `logout-failure` and sign in again. In `verify`, press Sign Out in Settings and
+  check that login shows no warning.
+
+The gate reports bounded pass/fail markers only. Keep passwords and session tokens inside the
 driver's masked UI and server-control paths; never put them in arguments, build
 environment, bundles, logs or artifacts.
 

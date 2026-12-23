@@ -17,11 +17,13 @@ const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const testEntrySource = join(sourceRoot, 'tests/native/ory-session.tsx')
 const stagedRoute = 'ory-session-test'
 const stagedEntryName = `${stagedRoute}.tsx`
-// Each phase: the driver action that prepares it, the step the staged route runs
-// and the only ORY_GATE_PHASE marker that passes it.
+// Each phase: the driver action that prepares it (if any), the step the staged
+// route runs and the only ORY_GATE_PHASE marker that passes it. Order matters:
+// later phases depend on the app and server state earlier ones leave behind.
 const phases = [
   { name: 'disabled', action: 'disabled', step: 'disabled', marker: 'disabled_rejected' },
   { name: 'invited', action: 'invited', step: 'session', marker: 'authorized_after_denial' },
+  { name: 'invited_restore', relaunch: true, step: 'session', marker: 'authorized_after_denial' },
   {
     name: 'outage',
     action: 'outage',
@@ -37,7 +39,14 @@ const phases = [
     marker: 'authorized_after_denial',
   },
   { name: 'expire', action: 'expire', step: 'rejected', marker: 'session_ended' },
+  { name: 'expire_restore', relaunch: true, step: 'signed_out', marker: 'signed_out' },
   { name: 'revoke', action: 'revoke', step: 'rejected', marker: 'session_ended' },
+  { name: 'revoke_restore', relaunch: true, step: 'signed_out', marker: 'signed_out' },
+  { name: 'logout_failure', action: 'logout-failure', step: 'signed_in', marker: 'signed_in' },
+  { name: 'logout_failure_result', step: 'logout_unconfirmed', marker: 'logout_unconfirmed' },
+  { name: 'logout', action: 'logout', step: 'hold_token', marker: 'token_held' },
+  { name: 'logout_result', step: 'old_token', marker: 'old_token_rejected' },
+  { name: 'logout_restore', relaunch: true, step: 'signed_out', marker: 'signed_out' },
 ]
 const defaultMarkerTimeoutMs = 60_000
 const requiredInputNames = [

@@ -29,6 +29,11 @@ const markers = {
   session: 'authorized_after_denial',
   restore_blocked: 'restore_blocked',
   rejected: 'session_ended',
+  signed_out: 'signed_out',
+  signed_in: 'signed_in',
+  logout_unconfirmed: 'logout_unconfirmed',
+  hold_token: 'token_held',
+  old_token: 'old_token_rejected',
 }
 
 // Per-test overrides of those markers; null means the route stays silent.
@@ -172,14 +177,37 @@ describe('Ory gate script', () => {
     expect(links.map((link) => link.match(/step=([a-z_]+)/)?.[1])).toEqual([
       'disabled',
       'session',
+      'session',
       'restore_blocked',
       'session',
       'rejected',
+      'signed_out',
       'rejected',
+      'signed_out',
+      'signed_in',
+      'logout_unconfirmed',
+      'hold_token',
+      'old_token',
+      'signed_out',
     ])
     expect(links[0]).toMatch(/^'ory-app:\/\/\/ory-session-test\?step=disabled&run=[a-z0-9-]+'$/)
-    expect(result.stdout.match(/ORY_GATE_PASS phase=\S+/g)).toHaveLength(6)
+    expect(result.stdout.match(/ORY_GATE_PASS phase=\S+/g)).toHaveLength(14)
     expect(existsSync(join(project, 'app/ory-session-test.tsx'))).toBe(false)
+  })
+
+  it('force-stops and relaunches for restore phases', () => {
+    runGate()
+
+    const stops = calls('adb').filter((call) => call.args.includes('force-stop'))
+    expect(stops).toHaveLength(6)
+    expect(stops[0]?.args).toEqual([
+      '-s',
+      'emulator-5556',
+      'shell',
+      'am',
+      'force-stop',
+      'com.example.oryapp',
+    ])
   })
 
   it.each([

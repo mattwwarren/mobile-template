@@ -2,11 +2,13 @@
 // app/ory-session-test.tsx in a disposable generated project. It is opened as
 // <scheme>:///ory-session-test?step=<step>&run=<id> and reports exactly one
 // `ORY_GATE_PHASE:<phase> run=<id>` line per run. Markers never carry secrets.
+import { Configuration, FrontendApi } from '@ory/client-fetch'
 import { useLocalSearchParams } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import { ApiError, fetchApi, getAuthToken } from '@/api/client'
+import { createOrySdkFetch, createTrustedNativeFetch } from '@/api/nativeTransport'
 import { useAuth } from '@/auth'
 
 type Auth = ReturnType<typeof useAuth>
@@ -14,6 +16,9 @@ type Auth = ReturnType<typeof useAuth>
 // Module state: a lost session replaces this route while its step still runs.
 let latestAuth: Auth | null = null
 const startedRuns = new Set<string>()
+// The token of the session about to be signed out. Test memory only: it is never
+// stored, rendered or logged, and is dropped once it has been checked.
+let heldToken: string | null = null
 
 async function settledSignedOut(): Promise<boolean> {
   for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -69,6 +74,43 @@ async function runRejected(protectedPath: string): Promise<string> {
   return ended ? 'session_ended' : 'unexpected_state'
 }
 
+async function runHoldToken(): Promise<string> {
+  if (!hasExpectedIdentity()) return 'identity_mismatch'
+  heldToken = await getAuthToken()
+  return heldToken ? 'token_held' : 'unexpected_state'
+}
+
+async function whoamiRejects(token: string): Promise<boolean> {
+  const sdkUrl = (process.env.EXPO_PUBLIC_ORY_SDK_URL ?? '').replace(/\/+$/, '')
+  const client = new FrontendApi(
+    new Configuration({ basePath: sdkUrl, fetchApi: createOrySdkFetch(sdkUrl) })
+  )
+  try {
+    await client.toSession({ xSessionToken: token })
+    return false
+  } catch (error) {
+    return (error as { response?: { status?: number } }).response?.status === 401
+  }
+}
+
+// fetchApi only sends the live session's token, so the revoked one goes through
+// the same trusted transport directly.
+async function gatewayRejects(token: string, path: string): Promise<boolean> {
+  const transport = createTrustedNativeFetch(process.env.EXPO_PUBLIC_API_URL)
+  const response = await transport.fetch(transport.requestUrl(path), {
+    headers: { authorization: `Bearer ${token}` },
+  })
+  return response.status === 401
+}
+
+async function runOldToken(protectedPath: string): Promise<string> {
+  const token = heldToken
+  heldToken = null
+  if (!token || !(await signedOutWith(null, false))) return 'unexpected_state'
+  if (!(await whoamiRejects(token))) return 'request_failed'
+  return (await gatewayRejects(token, protectedPath)) ? 'old_token_rejected' : 'request_failed'
+}
+
 async function runStep(step: string): Promise<string> {
   const protectedPath = process.env.EXPO_PUBLIC_ORY_GATE_PROTECTED_PATH
   const deniedPath = process.env.EXPO_PUBLIC_ORY_GATE_DENIED_PATH
@@ -83,6 +125,18 @@ async function runStep(step: string): Promise<string> {
       const message = 'Unable to verify your session right now. Please try again.'
       return (await signedOutWith(message, true)) ? 'restore_blocked' : 'unexpected_state'
     }
+    case 'signed_out':
+      return (await signedOutWith(null, false)) ? 'signed_out' : 'unexpected_state'
+    case 'logout_unconfirmed': {
+      const message = 'Signed out on this device. Your session may still be active on the server.'
+      return (await signedOutWith(message, false)) ? 'logout_unconfirmed' : 'unexpected_state'
+    }
+    case 'signed_in':
+      return hasExpectedIdentity() ? 'signed_in' : 'identity_mismatch'
+    case 'hold_token':
+      return runHoldToken()
+    case 'old_token':
+      return runOldToken(protectedPath)
     case 'session':
       return runSession(protectedPath, deniedPath)
     case 'rejected':
