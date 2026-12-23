@@ -82,6 +82,7 @@ EXCLUDE_PATTERNS=(
     # The live Ory harness runs only in its disposable generated project.
     "scripts/test-ory-session.mjs"
     "tests/native/ory-session.tsx"
+    "tests/app/ory-session-gate.test.tsx"
     # Phase completion files
     "phase-*-complete.md"
 )

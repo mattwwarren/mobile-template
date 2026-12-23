@@ -34,7 +34,6 @@ import { resetOryAuth } from '@/auth/providers/ory'
 import { AuthSessionObserver, queryClient } from '../../app/_layout'
 import LoginScreen from '../../app/(auth)/login'
 import SettingsScreen from '../../app/(tabs)/settings'
-import OrySessionGateScreen from '../native/ory-session'
 
 const SecureStore = jest.requireMock('expo-secure-store') as {
   getItemAsync: jest.Mock
@@ -91,9 +90,6 @@ beforeEach(() => {
   process.env.EXPO_PUBLIC_AUTH_PROVIDER = 'ory'
   process.env.EXPO_PUBLIC_ORY_SDK_URL = SDK_URL
   process.env.EXPO_PUBLIC_API_URL = 'https://gateway.example.test'
-  delete process.env.EXPO_PUBLIC_ORY_GATE_EXPECTED_IDENTITY_ID
-  delete process.env.EXPO_PUBLIC_ORY_GATE_PROTECTED_PATH
-  delete process.env.EXPO_PUBLIC_ORY_GATE_DENIED_PATH
   SecureStore.getItemAsync.mockResolvedValue(null)
   SecureStore.setItemAsync.mockResolvedValue(undefined)
   SecureStore.deleteItemAsync.mockResolvedValue(undefined)
@@ -111,9 +107,6 @@ afterEach(() => {
   delete process.env.EXPO_PUBLIC_AUTH_PROVIDER
   delete process.env.EXPO_PUBLIC_ORY_SDK_URL
   delete process.env.EXPO_PUBLIC_API_URL
-  delete process.env.EXPO_PUBLIC_ORY_GATE_EXPECTED_IDENTITY_ID
-  delete process.env.EXPO_PUBLIC_ORY_GATE_PROTECTED_PATH
-  delete process.env.EXPO_PUBLIC_ORY_GATE_DENIED_PATH
 })
 
 describe('Ory session feedback in app routes', () => {
@@ -225,28 +218,5 @@ describe('Ory session feedback in app routes', () => {
       )
     ).toBeNull()
     consoleError.mockRestore()
-  })
-
-  it('checks the expected identity, protected call, service denial, and follow-up protected call', async () => {
-    process.env.EXPO_PUBLIC_ORY_GATE_EXPECTED_IDENTITY_ID = 'identity-1'
-    process.env.EXPO_PUBLIC_ORY_GATE_PROTECTED_PATH = '/protected'
-    process.env.EXPO_PUBLIC_ORY_GATE_DENIED_PATH = '/denied'
-    SecureStore.getItemAsync.mockResolvedValue(STORED_TOKEN)
-    mockOry.toSession.mockResolvedValue(SESSION)
-    mockNativeFetch
-      .mockResolvedValueOnce({ ok: true, status: 200, json: jest.fn().mockResolvedValue({}) })
-      .mockResolvedValueOnce({ ok: false, status: 403, statusText: 'Forbidden', json: jest.fn() })
-      .mockResolvedValueOnce({ ok: true, status: 200, json: jest.fn().mockResolvedValue({}) })
-    await render(
-      <AuthProvider>
-        <OrySessionGateScreen />
-      </AuthProvider>
-    )
-
-    await waitFor(() => {
-      expect(screen.getByText('ORY_GATE_PHASE:authorized_after_denial')).toBeTruthy()
-    })
-    expect(mockNativeFetch).toHaveBeenCalledTimes(3)
-    expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled()
   })
 })
