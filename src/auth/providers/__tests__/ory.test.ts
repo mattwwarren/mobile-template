@@ -509,6 +509,34 @@ describe('Ory provider — login', () => {
     expect(SecureStore.setItemAsync).not.toHaveBeenCalled()
   })
 
+  it.each([
+    [
+      'a password submission 401 with another error body',
+      () =>
+        mockOry.updateLoginFlow.mockRejectedValue(
+          responseError(401, {
+            error: { code: 401, message: 'another rejection', reason: 'Something else.' },
+          })
+        ),
+    ],
+    [
+      'a flow creation 400',
+      () => mockOry.createNativeLoginFlow.mockRejectedValue(responseError(400)),
+    ],
+  ])('uses the generic sign-in message for %s', async (_name, arrange) => {
+    mockOry.createNativeLoginFlow.mockResolvedValue({ id: 'flow-1' })
+    arrange()
+    const { provider, result } = await mountProvider()
+
+    await act(async () => {
+      await expect(provider.login(CREDENTIALS)).rejects.toThrow(
+        'Unable to sign in. Please try again.'
+      )
+    })
+
+    expect(result.current.error?.message).toBe('Unable to sign in. Please try again.')
+  })
+
   it('uses the temporary sign-in message for network and 5xx failures', async () => {
     const { provider } = await mountProvider()
     mockOry.createNativeLoginFlow.mockRejectedValue(
