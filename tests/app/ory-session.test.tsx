@@ -20,7 +20,7 @@ jest.mock('expo-secure-store', () => ({
   deleteItemAsync: jest.fn(),
 }))
 jest.mock('expo-router', () => ({
-  router: { replace: jest.fn() },
+  router: { replace: jest.fn(), canDismiss: jest.fn(() => false), dismissAll: jest.fn() },
 }))
 jest.mock('@/realtime', () => ({
   SocketProvider: ({ children }: { children: ReactNode }) => children,

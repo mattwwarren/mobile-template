@@ -37,6 +37,8 @@ export function AuthSessionObserver() {
       wasAuthenticated.current = false
       transitioned.current = true
       queryClient.clear()
+      // replace() swaps only the top route, so pushed screens would leave the tabs behind it.
+      if (router.canDismiss()) router.dismissAll()
       router.replace('/')
     }
   }, [isAuthenticated])
