@@ -219,4 +219,76 @@ describe('Ory session feedback in app routes', () => {
     ).toBeNull()
     consoleError.mockRestore()
   })
+
+  // Every restore, session-loss and logout message mentions one of these.
+  const SESSION_FEEDBACK = /session|sign-out|signed out/i
+
+  async function signOutFromSettings() {
+    SecureStore.getItemAsync.mockResolvedValue(STORED_TOKEN)
+    mockOry.toSession.mockResolvedValue(SESSION)
+    const rendered = await render(authSurface('settings'))
+    await waitFor(() => expect(screen.getByText('ada@example.com')).toBeTruthy())
+    await fireEvent.press(screen.getByText('Sign Out'))
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'))
+    return rendered
+  }
+
+  it('shows no warning on login after a successful logout', async () => {
+    mockOry.performNativeLogout.mockResolvedValue(undefined)
+    const { rerender } = await signOutFromSettings()
+
+    await rerender(authSurface('login'))
+
+    expect(screen.getByText('Sign In')).toBeTruthy()
+    expect(screen.queryByText(SESSION_FEEDBACK)).toBeNull()
+  })
+
+  it('shows no warning on login after a silent cold restore', async () => {
+    SecureStore.getItemAsync.mockResolvedValue(STORED_TOKEN)
+    mockOry.toSession.mockRejectedValue(responseError(401))
+
+    await render(loginSurface())
+
+    await waitFor(() => expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith('auth_token'))
+    await act(async () => {})
+    expect(screen.getByText('Sign In')).toBeTruthy()
+    expect(screen.queryByText(SESSION_FEEDBACK)).toBeNull()
+  })
+
+  it('clears a retained warning after a successful login', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    mockOry.performNativeLogout.mockRejectedValue(responseError(500))
+    const { rerender } = await signOutFromSettings()
+    await rerender(authSurface('login'))
+    await waitFor(() => expect(screen.getByText(SESSION_FEEDBACK)).toBeTruthy())
+
+    mockOry.createNativeLoginFlow.mockResolvedValue({ id: 'flow-3' })
+    mockOry.updateLoginFlow.mockResolvedValue({ session: SESSION, session_token: 'ory_st_new' })
+    await fireEvent.changeText(screen.getByPlaceholderText('Email'), 'ada@example.com')
+    await fireEvent.changeText(screen.getByPlaceholderText('Password'), 'correct horse')
+    await fireEvent.press(screen.getByText('Sign In'))
+
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/(tabs)'))
+    expect(screen.queryByText(SESSION_FEEDBACK)).toBeNull()
+  })
+
+  it.each([
+    ['a denial', () => responseError(403)],
+    ['an outage', () => Object.assign(new Error('network canary'), { name: 'FetchError' })],
+  ])('keeps the authenticated session on %s', async (_name, failure) => {
+    SecureStore.getItemAsync.mockResolvedValue(STORED_TOKEN)
+    mockOry.toSession.mockResolvedValueOnce(SESSION).mockRejectedValueOnce(failure())
+    mockNativeFetch.mockResolvedValue({ ok: false, status: 401, statusText: 'Unauthorized' })
+    await render(authSurface('settings'))
+    await waitFor(() => expect(screen.getByText('ada@example.com')).toBeTruthy())
+
+    await act(async () => {
+      await expect(fetchApi('/private')).rejects.toMatchObject({ status: 401 })
+    })
+
+    expect(mockOry.toSession).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('ada@example.com')).toBeTruthy()
+    expect(router.replace).not.toHaveBeenCalled()
+    expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled()
+  })
 })
