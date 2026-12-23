@@ -15,8 +15,31 @@ import { fileURLToPath } from 'node:url'
 
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const testEntrySource = join(sourceRoot, 'tests/native/ory-session.tsx')
-const stagedEntryName = 'ory-session-test.tsx'
-const actions = ['disabled', 'invited', 'outage', 'recover', 'expire', 'revoke']
+const stagedRoute = 'ory-session-test'
+const stagedEntryName = `${stagedRoute}.tsx`
+// Each phase: the driver action that prepares it, the step the staged route runs
+// and the only ORY_GATE_PHASE marker that passes it.
+const phases = [
+  { name: 'disabled', action: 'disabled', step: 'disabled', marker: 'disabled_rejected' },
+  { name: 'invited', action: 'invited', step: 'session', marker: 'authorized_after_denial' },
+  {
+    name: 'outage',
+    action: 'outage',
+    relaunch: true,
+    step: 'restore_blocked',
+    marker: 'restore_blocked',
+  },
+  {
+    name: 'recover',
+    action: 'recover',
+    relaunch: true,
+    step: 'session',
+    marker: 'authorized_after_denial',
+  },
+  { name: 'expire', action: 'expire', step: 'rejected', marker: 'session_ended' },
+  { name: 'revoke', action: 'revoke', step: 'rejected', marker: 'session_ended' },
+]
+const defaultMarkerTimeoutMs = 60_000
 const requiredInputNames = [
   'ORY_GATE_PROJECT',
   'ORY_GATE_DEVICE_SERIAL',
@@ -164,7 +187,13 @@ function verifyProject(project) {
     if (manifest.dependencies?.['@ory/client-fetch'] !== '1.22.66') return null
     const installed = JSON.parse(readFileSync(installedPath, 'utf8'))
     if (installed.version !== '1.22.66') return null
-    return resolvedProject
+    const app = JSON.parse(readFileSync(join(resolvedProject, 'app.json'), 'utf8'))
+    const scheme = app.expo?.scheme
+    const packageName = app.expo?.android?.package
+    // Both reach the device shell, so only their plain forms are accepted.
+    if (typeof scheme !== 'string' || !/^[a-z][a-z0-9+.-]*$/i.test(scheme)) return null
+    if (typeof packageName !== 'string' || !/^[a-z0-9_.]+$/i.test(packageName)) return null
+    return { path: resolvedProject, scheme, packageName }
   } catch {
     return null
   }
@@ -180,6 +209,98 @@ function driverEnvironment(input) {
     ORY_GATE_EXPECTED_IDENTITY_ID: input.ORY_GATE_EXPECTED_IDENTITY_ID,
     ORY_GATE_PROTECTED_PATH: input.ORY_GATE_PROTECTED_PATH,
     ORY_GATE_DENIED_PATH: input.ORY_GATE_DENIED_PATH,
+  }
+}
+
+function sleep(milliseconds) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
+}
+
+function deviceSession(serial, app, environment, markerTimeoutMs) {
+  const adb = (args, step, timeout = 30_000) =>
+    run('adb', ['-s', serial, ...args], app.path, environment, timeout, step)
+
+  const open = (path, step) =>
+    adb(
+      [
+        'shell',
+        'am',
+        'start',
+        '-W',
+        '-a',
+        'android.intent.action.VIEW',
+        '-d',
+        `'${app.scheme}://${path}'`,
+        app.packageName,
+      ],
+      step
+    )
+
+  const relaunch = (step) =>
+    Boolean(adb(['shell', 'am', 'force-stop', app.packageName], step) && open('/', step))
+
+  // Runs one step on the staged route and requires its marker for this run.
+  const probe = (phase, runId) => {
+    if (!adb(['logcat', '-c'], `logcat_${phase.name}`)) return false
+    const link = `/${stagedRoute}?step=${phase.step}&run=${runId}`
+    if (!open(link, `open_${phase.name}`)) return false
+
+    const pattern = new RegExp(`ORY_GATE_PHASE:([a-z_]+) run=${runId}(?![\\w-])`)
+    const deadline = Date.now() + markerTimeoutMs
+    for (;;) {
+      const log = adb(
+        ['logcat', '-d', '-e', 'ORY_GATE_PHASE', '-s', 'ReactNativeJS:I'],
+        `logcat_${phase.name}`
+      )
+      if (!log) return false
+      const marker = log.stdout.match(pattern)?.[1]
+      if (marker === phase.marker) return true
+      if (marker) {
+        printFailure(marker === 'request_failed' ? marker : 'phase_mismatch', phase.name)
+        return false
+      }
+      if (Date.now() >= deadline) {
+        printFailure('timeout', `marker_${phase.name}`)
+        return false
+      }
+      sleep(500)
+    }
+  }
+
+  return { adb, open, relaunch, probe }
+}
+
+function runDriver(executable, input, project, action, stage) {
+  const result = run(
+    executable,
+    ['--device', input.ORY_GATE_DEVICE_SERIAL, '--action', action, '--stage', stage],
+    project,
+    driverEnvironment(input),
+    180_000,
+    `driver_${action}_${stage}`
+  )
+  if (!result) return false
+  const expectedMarker = `ORY_GATE_DRIVER_PASS action=${action} stage=${stage}`
+  const passMarkers = result.stdout
+    .trim()
+    .split(/\r?\n/)
+    .filter((line) => line === expectedMarker)
+  if (passMarkers.length !== 1) {
+    printFailure('skipped_or_unexpected_phase', action)
+    return false
+  }
+  return true
+}
+
+function runPhases(device, driver) {
+  const runPrefix = Date.now().toString(36)
+  for (const [index, phase] of phases.entries()) {
+    if (phase.action && !driver(phase.action, 'prepare')) return
+    if (phase.relaunch && !device.relaunch(`relaunch_${phase.name}`)) return
+    if (!device.probe(phase, `${runPrefix}-${index}`)) return
+    if (!device.open('/', `return_${phase.name}`)) return
+    if (phase.action && !driver(phase.action, 'verify')) return
+    process.stdout.write(`ORY_GATE_PASS phase=${phase.name}\n`)
   }
 }
 
@@ -219,11 +340,13 @@ function main() {
     return
   }
 
-  const project = verifyProject(input.ORY_GATE_PROJECT)
-  if (!project) {
+  const app = verifyProject(input.ORY_GATE_PROJECT)
+  if (!app) {
     printFailure('generated_project_invalid')
     return
   }
+  const project = app.path
+  const markerTimeoutMs = Number(process.env.ORY_GATE_MARKER_TIMEOUT_MS || defaultMarkerTimeoutMs)
 
   const stagedEntry = join(project, 'app', stagedEntryName)
   if (existsSync(stagedEntry)) {
@@ -264,49 +387,12 @@ function main() {
       printFailure('step_failed', 'apk_missing')
       return
     }
-    const deviceReady = run(
-      'adb',
-      ['-s', input.ORY_GATE_DEVICE_SERIAL, 'get-state'],
-      project,
-      environment,
-      30_000,
-      'device_ready'
-    )
-    if (!deviceReady) return
-    if (
-      !run(
-        'adb',
-        ['-s', input.ORY_GATE_DEVICE_SERIAL, 'install', '-r', apk],
-        project,
-        environment,
-        120_000,
-        'device_install'
-      )
-    ) {
-      return
-    }
+    const device = deviceSession(input.ORY_GATE_DEVICE_SERIAL, app, environment, markerTimeoutMs)
+    if (!device.adb(['get-state'], 'device_ready')) return
+    if (!device.adb(['install', '-r', apk], 'device_install', 120_000)) return
+    if (!device.open('/', 'launch')) return
 
-    for (const action of actions) {
-      const result = run(
-        driverExecutable,
-        ['--device', input.ORY_GATE_DEVICE_SERIAL, '--action', action],
-        project,
-        driverEnvironment(input),
-        180_000,
-        `driver_${action}`
-      )
-      if (!result) return
-      const expectedMarker = `ORY_GATE_DRIVER_PASS action=${action}`
-      const passMarkers = result.stdout
-        .trim()
-        .split(/\r?\n/)
-        .filter((line) => line === expectedMarker)
-      if (passMarkers.length !== 1) {
-        printFailure('skipped_or_unexpected_phase', action)
-        return
-      }
-      process.stdout.write(`ORY_GATE_PASS action=${action}\n`)
-    }
+    runPhases(device, (action, stage) => runDriver(driverExecutable, input, project, action, stage))
   } catch {
     printFailure('step_failed', 'harness')
   } finally {

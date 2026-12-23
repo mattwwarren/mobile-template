@@ -21,6 +21,20 @@ const script = resolve(__dirname, '../../scripts/test-ory-session.mjs')
 let root: string
 let project: string
 let logPath: string
+let fixturePath: string
+
+// The marker the real route reports for each step when the device behaves.
+const markers = {
+  disabled: 'disabled_rejected',
+  session: 'authorized_after_denial',
+  restore_blocked: 'restore_blocked',
+  rejected: 'session_ended',
+}
+
+// Per-test overrides of those markers; null means the route stays silent.
+function fixture(overrides: Record<string, string | null>): void {
+  write(fixturePath, JSON.stringify(overrides))
+}
 
 interface Call {
   name: string
@@ -60,8 +74,14 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'ory-gate-'))
   project = join(root, 'project')
   logPath = join(root, 'calls.log')
+  fixturePath = join(root, 'fixture.json')
+  fixture({})
 
   write(join(project, 'app/index.tsx'), '')
+  write(
+    join(project, 'app.json'),
+    JSON.stringify({ expo: { scheme: 'ory-app', android: { package: 'com.example.oryapp' } } })
+  )
   write(
     join(project, '.copier-answers.yml'),
     'auth_enabled: true\nauth_provider: ory\nuse_mocks: false\n'
@@ -85,11 +105,25 @@ fs.writeFileSync(
 )`
   )
   stub(join(root, 'bin/npm'), 'npm')
-  stub(join(root, 'bin/adb'), 'adb')
+  // Answers logcat with the marker for the route last opened, as the app would.
+  stub(
+    join(root, 'bin/adb'),
+    'adb',
+    `const fixture = JSON.parse(fs.readFileSync(${JSON.stringify(fixturePath)}, 'utf8'))
+const opened = ${JSON.stringify(join(root, 'opened'))}
+const link = args.find((arg) => arg.includes('ory-session-test?'))
+if (link) fs.writeFileSync(opened, link)
+if (args.includes('logcat') && args.includes('-d') && fs.existsSync(opened)) {
+  const [, step, run] = fs.readFileSync(opened, 'utf8').match(/step=([a-z_]+)&run=([a-z0-9-]+)/)
+  const marker = step in fixture ? fixture[step] : ${JSON.stringify(markers)}[step]
+  if (marker) process.stdout.write('I ReactNativeJS: ORY_GATE_PHASE:' + marker + ' run=' + run + '\\n')
+}`
+  )
   stub(
     join(root, 'bin/driver'),
     'driver',
-    `process.stdout.write('ORY_GATE_DRIVER_PASS action=' + args[args.indexOf('--action') + 1] + '\\n')`
+    `const value = (flag) => args[args.indexOf(flag) + 1]
+process.stdout.write('ORY_GATE_DRIVER_PASS action=' + value('--action') + ' stage=' + value('--stage') + '\\n')`
   )
 })
 
@@ -127,5 +161,39 @@ describe('Ory gate script', () => {
     ])
     expect(calls('adb').map((call) => call.args[2])).toContain('install')
     expect(calls('driver').length).toBeGreaterThan(0)
+  })
+
+  it('opens the staged route by deep link for every phase and removes it afterwards', () => {
+    const result = runGate()
+
+    const links = calls('adb')
+      .flatMap((call) => call.args)
+      .filter((arg) => arg.includes('ory-session-test?'))
+    expect(links.map((link) => link.match(/step=([a-z_]+)/)?.[1])).toEqual([
+      'disabled',
+      'session',
+      'restore_blocked',
+      'session',
+      'rejected',
+      'rejected',
+    ])
+    expect(links[0]).toMatch(/^'ory-app:\/\/\/ory-session-test\?step=disabled&run=[a-z0-9-]+'$/)
+    expect(result.stdout.match(/ORY_GATE_PASS phase=\S+/g)).toHaveLength(6)
+    expect(existsSync(join(project, 'app/ory-session-test.tsx'))).toBe(false)
+  })
+
+  it.each([
+    ['a different marker', 'session_ended', 'reason=phase_mismatch step=invited'],
+    ['a failed request', 'request_failed', 'reason=request_failed step=invited'],
+    ['no marker', null, 'reason=timeout step=marker_invited'],
+  ])('fails the phase on %s', (_name, marker, failure) => {
+    fixture({ session: marker })
+
+    const result = runGate({ ORY_GATE_MARKER_TIMEOUT_MS: '100' })
+
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain(`ORY_GATE_FAIL ${failure}`)
+    expect(result.stdout).not.toContain('ORY_GATE_PASS phase=invited')
+    expect(existsSync(join(project, 'app/ory-session-test.tsx'))).toBe(false)
   })
 })

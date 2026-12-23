@@ -240,12 +240,34 @@ ORY_GATE_DENIED_PATH=/protected/denied-resource
 node scripts/test-ory-session.mjs
 ```
 
-The host invokes the driver as `driver --device <serial> --action <action>` for
-`disabled`, `invited`, `outage`, `recover`, `expire` and `revoke`. Driver must
-exit zero and emit exactly one `ORY_GATE_DRIVER_PASS action=<action>` marker
-per action. The gate reports bounded pass/fail markers only. Keep passwords and
-session tokens inside the driver's masked UI and server-control paths; never
-put them in arguments, build environment, bundles, logs or artifacts.
+The staged route is `app/ory-session-test.tsx`. The host opens it with
+`adb shell am start` as
+`<scheme>:///ory-session-test?step=<step>&run=<id>`, where `<scheme>` is
+`expo.scheme` and the target package is `expo.android.package` from the generated
+`app.json`. The route writes one `ORY_GATE_PHASE:<phase> run=<id>` line to
+logcat (tag `ReactNativeJS`). A phase passes only when its own marker appears:
+
+- `disabled`: step `disabled`, marker `disabled_rejected`
+- `invited`: step `session`, marker `authorized_after_denial`
+- `outage`: relaunch first, step `restore_blocked`, marker `restore_blocked`
+- `recover`: relaunch first, step `session`, marker `authorized_after_denial`
+- `expire`: step `rejected`, marker `session_ended`
+- `revoke`: step `rejected`, marker `session_ended`
+
+Any other marker (`request_failed`, `identity_mismatch`, `unexpected_state`,
+`unknown_step`) fails the gate, as does no marker within 60 seconds
+(`ORY_GATE_MARKER_TIMEOUT_MS`).
+
+The host invokes the driver as
+`driver --device <serial> --action <phase> --stage <prepare|verify>`. `prepare`
+runs before the host opens the route: set up the server state and enter
+credentials. `verify` runs after the host has returned the app to `/`: check the
+visible text. Each call must exit zero and emit exactly one
+`ORY_GATE_DRIVER_PASS action=<phase> stage=<stage>` line. For `expire` and
+`revoke`, leave the app running and signed in after `prepare`. The gate reports
+bounded pass/fail markers only. Keep passwords and session tokens inside the
+driver's masked UI and server-control paths; never put them in arguments, build
+environment, bundles, logs or artifacts.
 
 The driver must verify disabled login and empty storage, invited-user login,
 force-stop restore, a protected success, a `403` followed by another protected
