@@ -694,6 +694,31 @@ describe('Ory provider — logout', () => {
     expect(result.current.user).toBeNull()
   })
 
+  it.each([
+    [
+      'succeeds',
+      () => SecureStore.deleteItemAsync.mockResolvedValue(undefined),
+      'Signed out on this device. Your session may still be active on the server.',
+    ],
+    [
+      'fails',
+      () => SecureStore.deleteItemAsync.mockRejectedValue(new Error('storage canary')),
+      'Sign-out is incomplete. Your session may still be active on the server and saved on this device.',
+    ],
+  ])('reports an unreadable token when deletion %s', async (_name, arrange, message) => {
+    const { provider, result } = await mountProvider()
+    SecureStore.getItemAsync.mockRejectedValue(new Error('storage canary'))
+    arrange()
+
+    await act(async () => {
+      await provider.logout()
+    })
+
+    expect(result.current.error?.message).toBe(message)
+    expect(result.current.user).toBeNull()
+    expect(mockOry.performNativeLogout).not.toHaveBeenCalled()
+  })
+
   it('reports a local cleanup failure when no token was present', async () => {
     SecureStore.deleteItemAsync.mockRejectedValue(new Error('storage canary'))
     const { provider, result } = await mountProvider()
