@@ -215,10 +215,6 @@ describe('Ory provider — session hydration on mount', () => {
     expect(result.current.error?.message).toBe(
       'Your session has ended, but the saved session could not be removed from this device.'
     )
-    expect(consoleError).not.toHaveBeenCalledWith(
-      expect.anything(),
-      expect.stringContaining('storage canary')
-    )
   })
 
   it('keeps a saved token and reports a whoami 403', async () => {
@@ -682,6 +678,77 @@ describe('Ory provider — logout', () => {
       'The saved session could not be removed from this device.'
     )
     expect(result.current.user).toBeNull()
+  })
+})
+
+describe('Ory provider — diagnostics carry no credentials', () => {
+  const PASSWORD_CANARY = 'password-canary-7f3a'
+  const TOKEN_CANARY = 'ory_st_canary-9c1e'
+  const leak = () => new Error(`request failed: ${PASSWORD_CANARY} ${TOKEN_CANARY}`)
+  const CREDENTIALS = { email: 'ada@example.com', password: PASSWORD_CANARY }
+  let consoleWarn: jest.SpyInstance
+  let consoleLog: jest.SpyInstance
+
+  beforeEach(() => {
+    consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    consoleWarn.mockRestore()
+    consoleLog.mockRestore()
+  })
+
+  // Every argument, however a canary is wrapped: errors, causes and nested objects.
+  function expectNoCanaries(): void {
+    const { inspect } = require('node:util') as typeof import('node:util')
+    const written = inspect(
+      [consoleError.mock.calls, consoleWarn.mock.calls, consoleLog.mock.calls],
+      { depth: Number.POSITIVE_INFINITY }
+    )
+    expect(written).not.toContain(PASSWORD_CANARY)
+    expect(written).not.toContain(TOKEN_CANARY)
+  }
+
+  it('stays clean when a rejected token cannot be removed', async () => {
+    SecureStore.getItemAsync.mockResolvedValue(TOKEN_CANARY)
+    SecureStore.deleteItemAsync.mockRejectedValue(leak())
+    mockOry.toSession.mockRejectedValue(Object.assign(responseError(401), { cause: leak() }))
+
+    await mountProvider()
+
+    expectNoCanaries()
+  })
+
+  it.each([
+    ['flow creation', () => mockOry.createNativeLoginFlow.mockRejectedValue(leak())],
+    ['password submission', () => mockOry.updateLoginFlow.mockRejectedValue(leak())],
+    ['token save', () => SecureStore.setItemAsync.mockRejectedValue(leak())],
+  ])('stays clean when login fails at %s', async (_name, arrange) => {
+    mockOry.createNativeLoginFlow.mockResolvedValue({ id: 'flow-1' })
+    mockOry.updateLoginFlow.mockResolvedValue({ session: SESSION, session_token: TOKEN_CANARY })
+    arrange()
+    const { provider } = await mountProvider()
+
+    await act(async () => {
+      await expect(provider.login(CREDENTIALS)).rejects.toThrow()
+    })
+
+    expectNoCanaries()
+  })
+
+  it('stays clean when revocation and local cleanup both fail', async () => {
+    SecureStore.getItemAsync.mockResolvedValue(TOKEN_CANARY)
+    SecureStore.deleteItemAsync.mockRejectedValue(leak())
+    mockOry.toSession.mockResolvedValue(SESSION)
+    mockOry.performNativeLogout.mockRejectedValue(leak())
+    const { provider } = await mountProvider()
+
+    await act(async () => {
+      await provider.logout()
+    })
+
+    expectNoCanaries()
   })
 })
 
