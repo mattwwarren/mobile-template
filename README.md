@@ -280,6 +280,17 @@ visible text. Each call must exit zero and emit exactly one
 `ORY_GATE_DRIVER_PASS action=<action> stage=<stage>` line. What each action must
 do:
 
+- `disabled`: in `prepare`, submit the disabled identity on the login screen and
+  leave the error showing. In `verify`, check the disabled-account text on login
+  and that nothing was stored.
+- `invited`: in `prepare`, sign in as the activated invitee and check that the
+  earlier error is gone. In `verify`, check that no authentication warning shows.
+- `outage`: in `prepare`, make Kratos `whoami` fail transiently while the app is
+  still signed in; the host then relaunches it. In `verify`, check the
+  verification-unavailable text on login.
+- `recover`: in `prepare`, restore `whoami`; the host then relaunches the app. In
+  `verify`, check that the session returned without credential entry and without
+  a stale warning.
 - `expire`, `revoke`: in `prepare`, sign in if needed, then end the server
   session and leave the app running and signed in.
 - `logout-failure`: in `prepare`, sign in and make remote logout fail. In
@@ -291,6 +302,17 @@ do:
 The gate reports bounded pass/fail markers only. Keep passwords and session tokens inside the
 driver's masked UI and server-control paths; never put them in arguments, build
 environment, bundles, logs or artifacts.
+
+Once the generated project is accepted, the gate ends with one summary line, on
+success and on failure:
+
+```text
+ORY_GATE_SUMMARY result=<pass|fail> sdk=<installed SDK version> template=<_commit|unknown> phases=<name>:<pass|fail|not_run>,...
+```
+
+The driver, or the gate that runs this script, owns destroying the disposable
+identities, sessions and server data, and recording the server versions (Kratos
+and gateway) beside that line. The script cannot observe either one.
 
 The driver must verify disabled login and empty storage, invited-user login,
 force-stop restore, a protected success, a `403` followed by another protected

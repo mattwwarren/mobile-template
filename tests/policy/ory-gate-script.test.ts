@@ -163,7 +163,60 @@ function runGate(overrides: Record<string, string> = {}) {
   })
 }
 
+const phaseNames = [
+  'disabled',
+  'invited',
+  'invited_restore',
+  'outage',
+  'recover',
+  'expire',
+  'expire_restore',
+  'revoke',
+  'revoke_restore',
+  'logout_failure',
+  'logout_failure_result',
+  'logout',
+  'logout_result',
+  'logout_restore',
+]
+
+function summary(result: string, outcome: (index: number) => string, commit: string): string {
+  const outcomes = phaseNames.map((name, index) => `${name}:${outcome(index)}`).join(',')
+  return `ORY_GATE_SUMMARY result=${result} sdk=1.22.66 template=${commit} phases=${outcomes}\n`
+}
+
 describe('Ory gate script', () => {
+  it('summarizes the SDK version, template commit and every phase result', () => {
+    write(
+      join(project, '.copier-answers.yml'),
+      '_commit: v1.4.0-2-gabc1234\nauth_enabled: true\nauth_provider: ory\nuse_mocks: false\n'
+    )
+    fixture({ rejected: 'signed_out' })
+
+    const result = runGate()
+
+    // The sixth phase (expire) is the first to run the rejected step.
+    expect(result.stdout).toContain(
+      summary(
+        'fail',
+        (index) => (index < 5 ? 'pass' : index === 5 ? 'fail' : 'not_run'),
+        'v1.4.0-2-gabc1234'
+      )
+    )
+  })
+
+  it('reports a passing run in the summary without echoing an unsafe commit value', () => {
+    write(
+      join(project, '.copier-answers.yml'),
+      '_commit: v1 token=canary\nauth_enabled: true\nauth_provider: ory\nuse_mocks: false\n'
+    )
+
+    const result = runGate()
+
+    expect(result.stdout.endsWith(summary('pass', () => 'pass', 'unknown'))).toBe(true)
+    expect(result.stdout).not.toContain('canary')
+  })
+
   it('prebuilds in CI mode without unsupported flags and continues to the device', () => {
     const result = runGate()
 
@@ -251,7 +304,10 @@ describe('Ory gate script', () => {
     const result = runGate()
 
     expect(result.status).toBe(1)
-    expect(result.stdout).toBe('ORY_GATE_FAIL reason=step_failed step=typecheck\n')
+    expect(result.stdout).toBe(
+      'ORY_GATE_FAIL reason=step_failed step=typecheck\n' +
+        summary('fail', () => 'not_run', 'unknown')
+    )
     expect(calls('npm')[0]?.args).toEqual(['run', 'typecheck'])
     expect(calls('expo')).toEqual([])
     expect(existsSync(stagedEntry())).toBe(false)
@@ -262,7 +318,9 @@ describe('Ory gate script', () => {
 
     const result = runGate()
 
-    expect(result.stdout).toBe('ORY_GATE_FAIL reason=test_entry_conflict\n')
+    expect(result.stdout).toBe(
+      'ORY_GATE_FAIL reason=test_entry_conflict\n' + summary('fail', () => 'not_run', 'unknown')
+    )
     expect(readFileSync(stagedEntry(), 'utf8')).toBe('project route')
   })
 
@@ -296,7 +354,10 @@ describe('Ory gate script', () => {
     const result = runGate()
 
     expect(result.status).toBe(1)
-    expect(result.stdout).toBe('ORY_GATE_FAIL reason=skipped_or_unexpected_phase step=disabled\n')
+    expect(result.stdout).toBe(
+      'ORY_GATE_FAIL reason=skipped_or_unexpected_phase step=disabled\n' +
+        summary('fail', (index) => (index === 0 ? 'fail' : 'not_run'), 'unknown')
+    )
     expect(existsSync(stagedEntry())).toBe(false)
   })
 })

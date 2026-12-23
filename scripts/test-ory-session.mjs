@@ -205,7 +205,15 @@ function verifyProject(project) {
     // Both reach the device shell, so only their plain forms are accepted.
     if (typeof scheme !== 'string' || !/^[a-z][a-z0-9+.-]*$/i.test(scheme)) return null
     if (typeof packageName !== 'string' || !/^[a-z0-9_.]+$/i.test(packageName)) return null
-    return { path: resolvedProject, scheme, packageName }
+    // Recorded in the summary; anything but a plain git describe is not echoed.
+    const commit = answers.match(/^_commit:\s*['"]?([A-Za-z0-9._+-]{1,64})['"]?\s*$/m)?.[1]
+    return {
+      path: resolvedProject,
+      scheme,
+      packageName,
+      sdkVersion: installed.version,
+      templateCommit: commit ?? 'unknown',
+    }
   } catch {
     return null
   }
@@ -304,14 +312,26 @@ function runDriver(executable, input, project, action, stage) {
   return true
 }
 
-function runPhases(device, driver) {
+// One bounded line of sanitized evidence, printed on success and failure alike.
+function printSummary(app, results) {
+  const outcomes = phases.map((phase, index) => `${phase.name}:${results[index]}`).join(',')
+  const result = process.exitCode ? 'fail' : 'pass'
+  process.stdout.write(
+    `ORY_GATE_SUMMARY result=${result} sdk=${app.sdkVersion} template=${app.templateCommit} phases=${outcomes}\n`
+  )
+}
+
+// Marks each entry of results as it goes; a phase left at fail stopped the run.
+function runPhases(device, driver, results) {
   const runPrefix = Date.now().toString(36)
   for (const [index, phase] of phases.entries()) {
+    results[index] = 'fail'
     if (phase.action && !driver(phase.action, 'prepare')) return
     if (phase.relaunch && !device.relaunch(`relaunch_${phase.name}`)) return
     if (!device.probe(phase, `${runPrefix}-${index}`)) return
     if (!device.open('/', `return_${phase.name}`)) return
     if (phase.action && !driver(phase.action, 'verify')) return
+    results[index] = 'pass'
     process.stdout.write(`ORY_GATE_PASS phase=${phase.name}\n`)
   }
 }
@@ -361,13 +381,13 @@ function main() {
   const markerTimeoutMs = Number(process.env.ORY_GATE_MARKER_TIMEOUT_MS || defaultMarkerTimeoutMs)
 
   const stagedEntry = join(project, 'app', stagedEntryName)
-  if (existsSync(stagedEntry)) {
-    printFailure('test_entry_conflict')
-    return
-  }
-
+  const results = phases.map(() => 'not_run')
   let staged = false
   try {
+    if (existsSync(stagedEntry)) {
+      printFailure('test_entry_conflict')
+      return
+    }
     copyFileSync(testEntrySource, stagedEntry)
     staged = true
     const environment = safeBuildEnvironment(input)
@@ -409,11 +429,13 @@ function main() {
     if (!device.adb(['install', '-r', apk], 'device_install', 120_000, 'ignore')) return
     if (!device.open('/', 'launch')) return
 
-    runPhases(device, (action, stage) => runDriver(driverExecutable, input, project, action, stage))
+    const driver = (action, stage) => runDriver(driverExecutable, input, project, action, stage)
+    runPhases(device, driver, results)
   } catch {
     printFailure('step_failed', 'harness')
   } finally {
     if (staged) unlinkSync(stagedEntry)
+    printSummary(app, results)
   }
 }
 
