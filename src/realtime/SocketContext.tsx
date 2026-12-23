@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useEffect, useRef, useState } from 'react'
 import { AppState, type AppStateStatus } from 'react-native'
 import { io, type Socket } from 'socket.io-client'
-import { getApiAuthToken } from '@/api/client'
+import { getApiAuthToken, isOryProvider } from '@/api/client'
 import { useAuth } from '@/auth'
 
 const WS_URL =
@@ -20,7 +20,7 @@ export function SocketProvider({ children }: SocketProviderProps) {
 
   // Connect when authenticated, disconnect + cleanup when not
   useEffect(() => {
-    if (!isAuthenticated || process.env.EXPO_PUBLIC_AUTH_PROVIDER === 'ory') {
+    if (!isAuthenticated || isOryProvider()) {
       // Disconnect any existing socket when auth is lost
       socketRef.current?.disconnect()
       socketRef.current = null

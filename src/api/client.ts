@@ -115,7 +115,7 @@ function normalizedHeaders(input?: HeadersInit): Record<string, string> {
   return headers
 }
 
-function isOryProvider(): boolean {
+export function isOryProvider(): boolean {
   return process.env.EXPO_PUBLIC_AUTH_PROVIDER === 'ory'
 }
 

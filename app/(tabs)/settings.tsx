@@ -3,7 +3,7 @@ import { router } from 'expo-router'
 import { useCallback, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 
-import { fetchApi } from '@/api/client'
+import { fetchApi, isOryProvider } from '@/api/client'
 import { useAuth } from '@/auth'
 import { Button, Card } from '@/components/ui'
 import { borderRadius, colors, fontSize, spacing } from '@/lib/theme'
@@ -15,7 +15,7 @@ export default function SettingsScreen() {
 
   const handleLogout = async () => {
     await logout()
-    if (process.env.EXPO_PUBLIC_AUTH_PROVIDER !== 'ory') router.replace('/')
+    if (!isOryProvider()) router.replace('/')
   }
 
   const handleHealthCheck = useCallback(async () => {
