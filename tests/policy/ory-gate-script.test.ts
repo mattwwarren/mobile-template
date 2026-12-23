@@ -348,6 +348,48 @@ describe('Ory gate script', () => {
     expect(calls('adb')).toEqual([])
   })
 
+  it('runs the driver to prepare and then verify each action, in phase order', () => {
+    runGate()
+
+    const value = (args: string[], flag: string) => args[args.indexOf(flag) + 1]
+    const pairs = calls('driver').map(
+      ({ args }) => `${value(args, '--action')}:${value(args, '--stage')}`
+    )
+    const actions = [
+      'disabled',
+      'invited',
+      'outage',
+      'recover',
+      'expire',
+      'revoke',
+      'logout-failure',
+      'logout',
+    ]
+    expect(pairs).toEqual(actions.flatMap((action) => [`${action}:prepare`, `${action}:verify`]))
+  })
+
+  it.each([
+    ['exits nonzero', 'process.exit(1)', 'reason=step_failed step=driver_disabled_verify'],
+    ['reports no pass marker', '', 'reason=skipped_or_unexpected_phase step=disabled'],
+  ])('fails the phase when the driver verify stage %s', (_name, onVerify, failure) => {
+    stub(
+      join(root, 'bin/driver'),
+      'driver',
+      `const value = (flag) => args[args.indexOf(flag) + 1]
+if (value('--stage') === 'verify') { ${onVerify} } else {
+  process.stdout.write('ORY_GATE_DRIVER_PASS action=' + value('--action') + ' stage=prepare\\n')
+}`
+    )
+
+    const result = runGate()
+
+    expect(result.status).toBe(1)
+    expect(result.stdout).toBe(
+      `ORY_GATE_FAIL ${failure}\n` +
+        summary('fail', (index) => (index === 0 ? 'fail' : 'not_run'), 'unknown')
+    )
+  })
+
   it('fails a phase whose driver reports no pass marker', () => {
     stub(join(root, 'bin/driver'), 'driver')
 
