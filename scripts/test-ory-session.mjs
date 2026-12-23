@@ -387,7 +387,12 @@ function main() {
 
     const assemble = build(
       'bash',
-      ['./gradlew', '--no-daemon', 'assembleRelease'],
+      [
+        './gradlew',
+        '--no-daemon',
+        '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g',
+        'assembleRelease',
+      ],
       join(project, 'android'),
       600_000,
       'android_build'

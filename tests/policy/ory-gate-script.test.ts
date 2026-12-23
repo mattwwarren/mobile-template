@@ -110,7 +110,8 @@ beforeEach(() => {
 fs.mkdirSync(path.join(process.cwd(), 'android'), { recursive: true })
 fs.writeFileSync(
   path.join(process.cwd(), 'android/gradlew'),
-  'head -c ${noisyBytes} /dev/zero\\n' +
+  'printf "%s\\\\n" "$@" > gradle-args\\n' +
+    'head -c ${noisyBytes} /dev/zero\\n' +
     'mkdir -p app/build/outputs/apk/release && : > app/build/outputs/apk/release/app-release.apk\\n'
 )
 ${noisy}`
@@ -173,6 +174,12 @@ describe('Ory gate script', () => {
     ])
     expect(calls('adb').map((call) => call.args[2])).toContain('install')
     expect(calls('driver').length).toBeGreaterThan(0)
+    expect(readFileSync(join(project, 'android/gradle-args'), 'utf8').split('\n')).toEqual([
+      '--no-daemon',
+      '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g',
+      'assembleRelease',
+      '',
+    ])
   })
 
   it('opens the staged route by deep link for every phase and removes it afterwards', () => {
