@@ -890,4 +890,111 @@ describe('Ory provider — revalidation after a gateway 401', () => {
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledTimes(1)
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(AUTH_TOKEN_KEY)
   })
+
+  describe('responses arriving after the session changed', () => {
+    const CREDENTIALS = { email: 'ada@example.com', password: 'correct horse' }
+
+    function deferred() {
+      let resolve: (value: unknown) => void = () => {}
+      let reject: (error: Error) => void = () => {}
+      const promise = new Promise((done, fail) => {
+        resolve = done
+        reject = fail
+      })
+      return { promise, resolve, reject }
+    }
+
+    it('stays signed out when logout overtakes the restore check', async () => {
+      SecureStore.getItemAsync.mockResolvedValue(STORED_TOKEN)
+      const whoami = deferred()
+      mockOry.toSession.mockReturnValueOnce(whoami.promise)
+      const provider = ory.createOryProvider()
+      const { result } = await renderHook(() => provider.useAuthState())
+      await waitFor(() => expect(mockOry.toSession).toHaveBeenCalledTimes(1))
+
+      await act(async () => {
+        await provider.logout()
+      })
+      await act(async () => {
+        whoami.resolve(SESSION)
+      })
+
+      expect(result.current.user).toBeNull()
+    })
+
+    it('stays signed out when logout overtakes a revalidation', async () => {
+      const { provider, result } = await mountSignedIn()
+      const whoami = deferred()
+      mockOry.toSession.mockReturnValueOnce(whoami.promise)
+      let request: Promise<unknown> = Promise.resolve()
+      await act(async () => {
+        request = fetchApi('/protected').catch((error: unknown) => error)
+      })
+      await waitFor(() => expect(mockOry.toSession).toHaveBeenCalledTimes(2))
+
+      await act(async () => {
+        await provider.logout()
+      })
+      await act(async () => {
+        whoami.resolve(SESSION)
+        await request
+      })
+
+      expect(result.current.user).toBeNull()
+    })
+
+    it('writes and sends no token when logout overtakes a login submission', async () => {
+      const submission = deferred()
+      mockOry.createNativeLoginFlow.mockResolvedValue({ id: 'flow-1' })
+      mockOry.updateLoginFlow.mockReturnValueOnce(submission.promise)
+      const { provider, result } = await mountProvider()
+      let attempt: Promise<void> = Promise.resolve()
+      await act(async () => {
+        attempt = provider.login(CREDENTIALS)
+      })
+      await waitFor(() => expect(mockOry.updateLoginFlow).toHaveBeenCalledTimes(1))
+
+      await act(async () => {
+        await provider.logout()
+      })
+      await act(async () => {
+        submission.resolve({ session: SESSION, session_token: 'ory_st_late' })
+        await attempt
+      })
+
+      expect(result.current.user).toBeNull()
+      expect(SecureStore.setItemAsync).not.toHaveBeenCalled()
+      expect(await sentAuthorization()).toBeNull()
+    })
+
+    it('keeps a newer login when an older revalidation returns 401', async () => {
+      const { provider, result } = await mountSignedIn()
+      const whoami = deferred()
+      mockOry.toSession.mockReturnValueOnce(whoami.promise)
+      let request: Promise<unknown> = Promise.resolve()
+      await act(async () => {
+        request = fetchApi('/protected').catch((error: unknown) => error)
+      })
+      await waitFor(() => expect(mockOry.toSession).toHaveBeenCalledTimes(2))
+
+      mockOry.createNativeLoginFlow.mockResolvedValue({ id: 'flow-2' })
+      mockOry.updateLoginFlow.mockResolvedValue({
+        session: { ...SESSION, identity: { ...SESSION.identity, id: 'identity-2' } },
+        session_token: 'ory_st_new',
+      })
+      await act(async () => {
+        await provider.login(CREDENTIALS)
+      })
+      await act(async () => {
+        whoami.reject(responseError(401))
+        await request
+      })
+
+      expect(result.current.user?.id).toBe('identity-2')
+      expect(result.current.error).toBeNull()
+      expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled()
+      mockNativeFetch.mockResolvedValue({ ok: true, status: 204 })
+      expect(await sentAuthorization()).toBe('Bearer ory_st_new')
+    })
+  })
 })
