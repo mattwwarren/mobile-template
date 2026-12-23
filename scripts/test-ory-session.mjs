@@ -150,13 +150,16 @@ function safeBuildEnvironment(input) {
   return environment
 }
 
-function run(command, args, cwd, env, timeout, step) {
+// Only the driver and logcat output is read, so only those are captured (and
+// bounded). Build and install output is discarded: it is large and never needed.
+function run(command, args, cwd, env, timeout, step, stdio = 'pipe') {
   const result = spawnSync(command, args, {
     cwd,
     env,
     encoding: 'utf8',
     timeout,
     maxBuffer: 64 * 1024,
+    stdio,
   })
   if (result.error?.code === 'ETIMEDOUT') {
     printFailure('timeout', step)
@@ -226,8 +229,8 @@ function sleep(milliseconds) {
 }
 
 function deviceSession(serial, app, environment, markerTimeoutMs) {
-  const adb = (args, step, timeout = 30_000) =>
-    run('adb', ['-s', serial, ...args], app.path, environment, timeout, step)
+  const adb = (args, step, timeout = 30_000, stdio = 'pipe') =>
+    run('adb', ['-s', serial, ...args], app.path, environment, timeout, step, stdio)
 
   const open = (path, step) =>
     adb(
@@ -368,24 +371,24 @@ function main() {
     copyFileSync(testEntrySource, stagedEntry)
     staged = true
     const environment = safeBuildEnvironment(input)
-    const typecheck = run('npm', ['run', 'typecheck'], project, environment, 120_000, 'typecheck')
+    const build = (command, args, cwd, timeout, step) =>
+      run(command, args, cwd, environment, timeout, step, 'ignore')
+    const typecheck = build('npm', ['run', 'typecheck'], project, 120_000, 'typecheck')
     if (!typecheck) return
 
-    const prebuild = run(
+    const prebuild = build(
       join(project, 'node_modules/.bin/expo'),
       ['prebuild', '--platform', 'android', '--no-install'],
       project,
-      environment,
       180_000,
       'prebuild'
     )
     if (!prebuild) return
 
-    const assemble = run(
+    const assemble = build(
       'bash',
       ['./gradlew', '--no-daemon', 'assembleRelease'],
       join(project, 'android'),
-      environment,
       600_000,
       'android_build'
     )
@@ -398,7 +401,7 @@ function main() {
     }
     const device = deviceSession(input.ORY_GATE_DEVICE_SERIAL, app, environment, markerTimeoutMs)
     if (!device.adb(['get-state'], 'device_ready')) return
-    if (!device.adb(['install', '-r', apk], 'device_install', 120_000)) return
+    if (!device.adb(['install', '-r', apk], 'device_install', 120_000, 'ignore')) return
     if (!device.open('/', 'launch')) return
 
     runPhases(device, (action, stage) => runDriver(driverExecutable, input, project, action, stage))

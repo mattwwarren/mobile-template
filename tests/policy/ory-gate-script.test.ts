@@ -66,6 +66,10 @@ ${body}
   )
 }
 
+// More than the script captures from any step, as a real release build prints.
+const noisyBytes = 128 * 1024
+const noisy = `process.stdout.write('x'.repeat(${noisyBytes}))`
+
 function calls(name: string): Call[] {
   if (!existsSync(logPath)) return []
   return readFileSync(logPath, 'utf8')
@@ -106,16 +110,19 @@ beforeEach(() => {
 fs.mkdirSync(path.join(process.cwd(), 'android'), { recursive: true })
 fs.writeFileSync(
   path.join(process.cwd(), 'android/gradlew'),
-  'mkdir -p app/build/outputs/apk/release && : > app/build/outputs/apk/release/app-release.apk\\n'
-)`
+  'head -c ${noisyBytes} /dev/zero\\n' +
+    'mkdir -p app/build/outputs/apk/release && : > app/build/outputs/apk/release/app-release.apk\\n'
+)
+${noisy}`
   )
-  stub(join(root, 'bin/npm'), 'npm')
+  stub(join(root, 'bin/npm'), 'npm', noisy)
   // Answers logcat with the marker for the route last opened, as the app would.
   stub(
     join(root, 'bin/adb'),
     'adb',
     `const fixture = JSON.parse(fs.readFileSync(${JSON.stringify(fixturePath)}, 'utf8'))
 const opened = ${JSON.stringify(join(root, 'opened'))}
+if (args.includes('install')) ${noisy}
 const link = args.find((arg) => arg.includes('ory-session-test?'))
 if (link) fs.writeFileSync(opened, link)
 if (args.includes('logcat') && args.includes('-d') && fs.existsSync(opened)) {
