@@ -1,7 +1,7 @@
 import * as SecureStore from 'expo-secure-store'
 import { useEffect, useState } from 'react'
 
-import { clearAuthToken, setAuthToken } from '@/api/client'
+import { clearMockAuthToken, setMockAuthToken } from '@/api/client'
 import type { AuthProviderImplementation, AuthState, AuthUser } from '../types'
 
 const MOCK_USER_KEY = 'mock_auth_user'
@@ -25,6 +25,7 @@ export function createMockProvider(): AuthProviderImplementation {
           const stored = await SecureStore.getItemAsync(MOCK_USER_KEY)
           if (stored) {
             setUser(JSON.parse(stored) as AuthUser)
+            await setMockAuthToken(MOCK_TOKEN)
           }
         } catch (e) {
           setError(e instanceof Error ? e : new Error('Failed to load auth state'))
@@ -49,12 +50,12 @@ export function createMockProvider(): AuthProviderImplementation {
       email: credentials?.email ?? DEFAULT_USER.email,
     }
     await SecureStore.setItemAsync(MOCK_USER_KEY, JSON.stringify(user))
-    await setAuthToken(MOCK_TOKEN)
+    await setMockAuthToken(MOCK_TOKEN)
   }
 
   const logout = async () => {
     await SecureStore.deleteItemAsync(MOCK_USER_KEY)
-    await clearAuthToken()
+    await clearMockAuthToken()
   }
 
   return { useAuthState, login, logout }

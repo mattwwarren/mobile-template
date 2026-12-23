@@ -15,7 +15,7 @@ export default function SettingsScreen() {
 
   const handleLogout = async () => {
     await logout()
-    router.replace('/')
+    if (process.env.EXPO_PUBLIC_AUTH_PROVIDER !== 'ory') router.replace('/')
   }
 
   const handleHealthCheck = useCallback(async () => {

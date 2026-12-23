@@ -5,6 +5,10 @@ describe('Dependency Pinning Policy', () => {
   const projectRoot = join(__dirname, '../..')
   const packageJsonPath = join(projectRoot, 'package.json')
   const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf-8'))
+  const packageLock = JSON.parse(readFileSync(join(projectRoot, 'package-lock.json'), 'utf-8'))
+  const installedOry = JSON.parse(
+    readFileSync(join(projectRoot, 'node_modules/@ory/client-fetch/package.json'), 'utf-8')
+  )
 
   // Expo SDK-managed native/ABI packages: `expo install --fix` pins these
   // exactly, so this test allows an exact specifier only for them.
@@ -16,10 +20,18 @@ describe('Dependency Pinning Policy', () => {
     'react-native-reanimated',
     'react-native-screens',
     'react-native-worklets',
+    '@ory/client-fetch',
   ]
 
   const EXACT_VERSION_PATTERN = /^\d+\.\d+\.\d+$/
   const TILDE_RANGE_PATTERN = /^~\d+\.\d+\.\d+/
+
+  it('pins Ory client-fetch exactly in the manifest, root lock spec, and installed package', () => {
+    expect(packageJson.dependencies['@ory/client-fetch']).toBe('1.22.66')
+    expect(packageLock.packages[''].dependencies['@ory/client-fetch']).toBe('1.22.66')
+    expect(packageLock.packages['node_modules/@ory/client-fetch'].version).toBe('1.22.66')
+    expect(installedOry.version).toMatch(/^v?1\.22\.66$/)
+  })
 
   function collectSpecifiers(section: 'dependencies' | 'devDependencies'): Record<string, string> {
     return packageJson[section] ?? {}

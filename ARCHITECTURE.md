@@ -141,6 +141,35 @@ API-client boundary instead of the network layer:
 - Tests `jest.mock('@/api/client')` or `jest.mock('@/api/items')` rather
   than intercepting fetch.
 
+## Native Ory sessions
+
+`src/auth/providers/ory.ts` owns the Ory session lifecycle. It exchanges
+credentials through Kratos native flows, stores only the opaque Ory token in
+SecureStore, and restores or revalidates it with `toSession` and
+`X-Session-Token`. `src/api/client.ts` sends a Bearer form of that opaque token
+only to the validated HTTPS API gateway. It never parses the token. A gateway
+`401` asks the provider to revalidate once through Kratos, coalesces concurrent
+checks and never replays the application request. A `403` does not end a
+session. Ory calls use `expo/fetch` with cookies omitted and redirects rejected.
+
+The provider registers the API revalidation callback without an API-to-provider
+import. Session generations and serialized SecureStore writes prevent a stale
+restore, login, revalidation or logout from replacing or deleting a newer
+session. Logout attempts remote revocation and local cleanup, then publishes a
+sanitized outcome through provider state. Warnings remain in memory until the
+login form displays them after the root transition through `/`. The root
+observer clears TanStack Query once on authenticated-to-signed-out transitions;
+`app/index.tsx` still owns the only auth route decision. Mock API tokens use a
+separate `mock_auth_token` key, and Ory sessions never enter Socket.IO auth
+payloads.
+
+The SDK package is exact-pinned to `@ory/client-fetch@1.22.66`. Its declared
+types and runtime exports are tested against redacted responses observed from
+Kratos OSS v26.2.0. `tests/native/ory-session.tsx` and
+`scripts/test-ory-session.mjs` stage a real-provider scenario only into a
+disposable generated project; Copier excludes both harness files from ordinary
+app output.
+
 Jest (`jest-expo` preset — Vitest is not an option on RN) with Testing
 Library RN. `tests/integration/` holds contract tests: frozen
 URL/method/body assertions for every `itemsApi` method, and a
@@ -153,11 +182,13 @@ produces, so source CI alone is not the generated-project acceptance bar.
 
 `validate-template.yml` runs on pull requests targeting `main`, as a weekly
 Expo drift check, and as a reusable workflow before template publication from
-`main`. It has two three-variant matrix jobs. The `generated` job runs project
+`main`. It has two four-variant matrix jobs, including an Ory configuration
+with non-secret HTTPS bases. The `generated` job runs project
 quality gates. The `validate` job waits for all generated checks and performs
 production export and boot checks on a second fresh copy. Its required check
-names remain `validate (default)`, `validate (auth-enabled)` and
-`validate (eas-disabled)`; branch protection must require all three. The
+names are `validate (default)`, `validate (auth-enabled)`,
+`validate (eas-disabled)` and `validate (ory)`; branch protection must require
+all four. The
 production job runs even when the generated job fails and reports failure for
 that dependency, so a skipped required check cannot appear successful.
 
@@ -182,8 +213,8 @@ JavaScript bundle on Linux, then runs Expo prebuild and `assembleRelease` for
 Android. The release APK must be signed. A fresh Android API 36 Google APIs
 x86_64 emulator requires KVM, wipes device data, launches the APK, and checks
 fresh accessibility dumps for the rendered package and expected screen text.
-With current clean-storage routing, all three variants must reach the sign-in
-screen. A broken generated bundle fails the iOS export; native build errors
+With current clean-storage routing, all four variants must reach the sign-in
+screen. The Ory row also supplies non-secret HTTPS bases at build time. A broken generated bundle fails the iOS export; native build errors
 fail APK assembly; a launch crash or missing screen marker fails the bounded
 readiness probe. These gates keep template-only CI tooling outside generated
 projects.
@@ -222,9 +253,10 @@ Each item below is the quick-reference form; §7 Principles and §8
 Anti-patterns give the fuller why and the trap each one guards against.
 
 1. Server state lives in TanStack Query; screens never fetch directly.
-2. Tokens live in SecureStore only; API-client tokens are sent as Bearer
-   headers, while the Ory provider uses `X-Session-Token`; never
-   AsyncStorage, never a cookie assumption.
+2. Tokens live in SecureStore only. Ory `X-Session-Token` goes to Kratos;
+   Ory Bearer tokens go only to the trusted HTTPS gateway for server-side
+   `whoami` validation and never to Socket.IO. Never use AsyncStorage or assume
+   browser cookies.
 3. All styling via `StyleSheet.create()` + theme tokens; no inline styles.
 4. Mocking happens at the API-client boundary (no MSW on RN); factories are
    seeded and deterministic.
@@ -244,7 +276,9 @@ Anti-patterns give the fuller why and the trap each one guards against.
    close the drift vector — except the Expo-SDK-managed native/ABI
    packages that `expo install --fix` keeps exact (`react`, `react-dom`,
    `react-native`, `react-native-reanimated`, `react-native-screens`,
-   `react-native-worklets`). `validate-template.yml` runs
+   `react-native-worklets`), plus `@ory/client-fetch`, pinned to `1.22.66` so
+   native flow behavior matches the observed Kratos baseline.
+   `validate-template.yml` runs
    `npx expo install --check` against a fresh install on every push/PR
    (failing the PR, not `main`, on drift) and on a weekly `schedule:` so
    drift surfaces between PRs too. `tests/policy/dependency-pinning.test.ts`

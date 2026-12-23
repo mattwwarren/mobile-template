@@ -21,6 +21,10 @@ jobs:
             project_name: Test App
             project_slug: test-app
             auth_enabled: false
+            auth_provider: mock
+            use_mocks: 'true'
+            api_url: http://localhost:8000
+            ory_sdk_url: ''
             args: '--data project_name="Test App"'
             bundle_id: com.example.testapp
             expected_slug: test-app
@@ -31,6 +35,10 @@ jobs:
             project_name: Auth App
             project_slug: auth-app
             auth_enabled: true
+            auth_provider: mock
+            use_mocks: 'true'
+            api_url: http://localhost:8000
+            ory_sdk_url: ''
             args: '--data project_name="Auth App" --data project_slug=auth-app --data bundle_id=com.example.authapp --data auth_enabled=true --data auth_provider=mock'
             bundle_id: com.example.authapp
             expected_slug: auth-app
@@ -41,11 +49,29 @@ jobs:
             project_name: No EAS App
             project_slug: no-eas-app
             auth_enabled: false
+            auth_provider: mock
+            use_mocks: 'true'
+            api_url: http://localhost:8000
+            ory_sdk_url: ''
             args: '--data project_name="No EAS App" --data project_slug=no-eas-app --data bundle_id=com.example.noeasapp --data enable_eas=false'
             bundle_id: com.example.noeasapp
             expected_slug: no-eas-app
             expected_bundle_id: com.example.noeasapp
             eas_enabled: 'false'
+            expected_screen: 'Sign in to continue'
+          - name: ory
+            project_name: Ory App
+            project_slug: ory-app
+            auth_enabled: true
+            auth_provider: ory
+            use_mocks: 'false'
+            api_url: https://gateway.example.test
+            ory_sdk_url: https://ory.example.test
+            args: '--data project_name="Ory App" --data project_slug=ory-app --data bundle_id=com.example.oryapp --data api_url=https://gateway.example.test --data auth_enabled=true --data auth_provider=ory --data use_mocks=false'
+            bundle_id: com.example.oryapp
+            expected_slug: ory-app
+            expected_bundle_id: com.example.oryapp
+            eas_enabled: 'true'
             expected_screen: 'Sign in to continue'
     steps:
       - uses: actions/checkout@v7
@@ -187,6 +213,10 @@ jobs:
           PROJECT_SLUG: ${{ matrix.config.project_slug }}
           BUNDLE_ID: ${{ matrix.config.bundle_id }}
           AUTH_ENABLED: ${{ matrix.config.auth_enabled }}
+          AUTH_PROVIDER: ${{ matrix.config.auth_provider }}
+          USE_MOCKS: ${{ matrix.config.use_mocks }}
+          API_URL: ${{ matrix.config.api_url }}
+          ORY_SDK_URL: ${{ matrix.config.ory_sdk_url }}
           EAS_ENABLED: ${{ matrix.config.eas_enabled }}
         run: |
           python - <<'PY'
@@ -214,9 +244,9 @@ jobs:
               "project_slug": os.environ["PROJECT_SLUG"],
               "description": "A React Native mobile application",
               "bundle_id": os.environ["BUNDLE_ID"],
-              "api_url": "http://localhost:8000",
+              "api_url": os.environ["API_URL"],
               "auth_enabled": os.environ["AUTH_ENABLED"].lower() == "true",
-              "use_mocks": True,
+              "use_mocks": os.environ["USE_MOCKS"].lower() == "true",
               "enable_eas": os.environ["EAS_ENABLED"].lower() == "true",
           }
           for key, value in expected.items():
@@ -225,10 +255,28 @@ jobs:
               if isinstance(value, bool) and type(answers.get(key)) is not bool:
                   raise SystemExit(f"{key} was not saved as a YAML boolean")
           if expected["auth_enabled"]:
-              if answers.get("auth_provider") != "mock":
-                  raise SystemExit("enabled auth did not record auth_provider: mock")
+              if answers.get("auth_provider") != os.environ["AUTH_PROVIDER"]:
+                  raise SystemExit("enabled auth did not record the expected auth_provider")
           elif answers.get("auth_provider") not in (None, "none"):
               raise SystemExit("inactive auth provider should be omitted or retain its none default")
+
+          env_path = Path(os.environ["MOBILE_TEMPLATE_PROJECT"]) / ".env"
+          if not env_path.is_file():
+              raise SystemExit("generated .env file missing")
+          environment = dict(
+              line.split("=", 1)
+              for line in env_path.read_text().splitlines()
+              if line and not line.startswith("#") and "=" in line
+          )
+          expected_environment = {
+              "EXPO_PUBLIC_API_URL": os.environ["API_URL"],
+              "EXPO_PUBLIC_USE_MOCKS": os.environ["USE_MOCKS"].lower(),
+              "EXPO_PUBLIC_AUTH_PROVIDER": os.environ["AUTH_PROVIDER"],
+              "EXPO_PUBLIC_ORY_SDK_URL": os.environ["ORY_SDK_URL"],
+          }
+          for key, value in expected_environment.items():
+              if environment.get(key) != value:
+                  raise SystemExit(f"{key}: expected {value!r}, got {environment.get(key)!r}")
           print(f"Verified Copier answers from {answers['_src_path']} at {answers['_commit']}")
           PY
       - name: Verify previous-tag Copier update
@@ -307,6 +355,10 @@ jobs:
           cd "$MOBILE_TEMPLATE_PROJECT"
           test -f .env
           cmp -s .env.example .env
+          grep -Fx 'EXPO_PUBLIC_AUTH_PROVIDER=${{ matrix.config.auth_provider }}' .env
+          grep -Fx 'EXPO_PUBLIC_USE_MOCKS=${{ matrix.config.use_mocks }}' .env
+          grep -Fx 'EXPO_PUBLIC_API_URL=${{ matrix.config.api_url }}' .env
+          grep -Fx 'EXPO_PUBLIC_ORY_SDK_URL=${{ matrix.config.ory_sdk_url }}' .env
           test -s package-lock.json
           test -x node_modules/.bin/expo
           test -x node_modules/.bin/biome
@@ -396,18 +448,39 @@ jobs:
         config:
           - name: default
             args: '--data project_name="Test App"'
+            auth_provider: mock
+            use_mocks: 'true'
+            api_url: http://localhost:8000
+            ory_sdk_url: ''
             expected_slug: test-app
             expected_bundle_id: com.example.testapp
             expected_screen: 'Sign in to continue'
           - name: auth-enabled
             args: '--data project_name="Auth App" --data project_slug=auth-app --data bundle_id=com.example.authapp --data auth_enabled=true --data auth_provider=mock'
+            auth_provider: mock
+            use_mocks: 'true'
+            api_url: http://localhost:8000
+            ory_sdk_url: ''
             expected_slug: auth-app
             expected_bundle_id: com.example.authapp
             expected_screen: 'Sign in to continue'
           - name: eas-disabled
             args: '--data project_name="No EAS App" --data project_slug=no-eas-app --data bundle_id=com.example.noeasapp --data enable_eas=false'
+            auth_provider: mock
+            use_mocks: 'true'
+            api_url: http://localhost:8000
+            ory_sdk_url: ''
             expected_slug: no-eas-app
             expected_bundle_id: com.example.noeasapp
+            expected_screen: 'Sign in to continue'
+          - name: ory
+            args: '--data project_name="Ory App" --data project_slug=ory-app --data bundle_id=com.example.oryapp --data api_url=https://gateway.example.test --data auth_enabled=true --data auth_provider=ory --data use_mocks=false'
+            auth_provider: ory
+            use_mocks: 'false'
+            api_url: https://gateway.example.test
+            ory_sdk_url: https://ory.example.test
+            expected_slug: ory-app
+            expected_bundle_id: com.example.oryapp
             expected_screen: 'Sign in to continue'
     steps:
       - uses: actions/checkout@v7
@@ -480,6 +553,11 @@ jobs:
           printf 'MOBILE_TEMPLATE_PACKAGE_ID=%s\n' "$MOBILE_TEMPLATE_PACKAGE_ID" >> "$GITHUB_ENV"
       - name: Export production iOS bundle
         shell: bash
+        env:
+          EXPO_PUBLIC_AUTH_PROVIDER: ${{ matrix.config.auth_provider }}
+          EXPO_PUBLIC_API_URL: ${{ matrix.config.api_url }}
+          EXPO_PUBLIC_USE_MOCKS: ${{ matrix.config.use_mocks }}
+          EXPO_PUBLIC_ORY_SDK_URL: ${{ matrix.config.ory_sdk_url }}
         run: |
           set -euo pipefail
           cd "$MOBILE_TEMPLATE_PROJECT"
@@ -531,6 +609,11 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx mobile-template-api-36
       - name: Build Android release APK
         shell: bash
+        env:
+          EXPO_PUBLIC_AUTH_PROVIDER: ${{ matrix.config.auth_provider }}
+          EXPO_PUBLIC_API_URL: ${{ matrix.config.api_url }}
+          EXPO_PUBLIC_USE_MOCKS: ${{ matrix.config.use_mocks }}
+          EXPO_PUBLIC_ORY_SDK_URL: ${{ matrix.config.ory_sdk_url }}
         run: |
           set -euo pipefail
           cd "$MOBILE_TEMPLATE_PROJECT"
