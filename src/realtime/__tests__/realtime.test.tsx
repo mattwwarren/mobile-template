@@ -109,6 +109,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   listeners.clear()
   mockSocket.connected = false
+  delete process.env.EXPO_PUBLIC_AUTH_PROVIDER
 
   // Reset to authenticated state
   mockUseAuth.mockReturnValue({
@@ -186,6 +187,27 @@ describe('SocketProvider', () => {
     // Give the async effect a chance to run
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20))
+    })
+
+    expect(io).not.toHaveBeenCalled()
+  })
+
+  it('does not send an Ory session token to Socket.IO or a WS override', async () => {
+    const { io } = jest.requireMock('socket.io-client') as { io: jest.Mock }
+    process.env.EXPO_PUBLIC_AUTH_PROVIDER = 'ory'
+    process.env.EXPO_PUBLIC_WS_URL = 'https://websocket.example.test'
+    const queryClient = createTestQueryClient()
+
+    await render(
+      <QueryClientProvider client={queryClient}>
+        <SocketProvider>
+          <Text>test</Text>
+        </SocketProvider>
+      </QueryClientProvider>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
     })
 
     expect(io).not.toHaveBeenCalled()

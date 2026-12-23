@@ -138,8 +138,12 @@ Auth uses a provider abstraction pattern:
 - **mock** - Auto-logged-in for development
 - **ory** - Ory Kratos native (API) flow: email + password submitted to a
   native login flow, session token stored in `expo-secure-store` and
-  validated via `toSession` on launch. Needs `EXPO_PUBLIC_ORY_SDK_URL`;
-  `@ory/client-fetch` is an optional dependency loaded via try/`require`
+  validated via `toSession` with `X-Session-Token` on launch. Uses the exact
+  `@ory/client-fetch` version `1.22.66`, loaded lazily with `require`. Set
+  `EXPO_PUBLIC_ORY_SDK_URL` to a trusted HTTPS Kratos base and
+  `EXPO_PUBLIC_API_URL` to a trusted HTTPS gateway base. Ory API requests send
+  an opaque Bearer token only to that gateway; the gateway validates it through
+  Kratos `whoami`. Ory credentials never go to Socket.IO or browser cookies.
 - **auth0** / **keycloak** / **cognito** - planned; selecting one yields a
   provider with `status: 'unconfigured'`, which renders a full-screen error
   at the `app/index.tsx` entry gate — no silent fallback to mock, no throw
@@ -176,6 +180,7 @@ The `app/index.tsx` entry gate redirects unauthenticated users to `/(auth)/login
 EXPO_PUBLIC_API_URL=http://localhost:8000
 EXPO_PUBLIC_USE_MOCKS=true
 EXPO_PUBLIC_AUTH_PROVIDER=mock
+EXPO_PUBLIC_ORY_SDK_URL=
 ```
 
 `EXPO_PUBLIC_USE_MOCKS` is read by `src/config.ts` and consumed in `src/api/items.ts`, which exports `mockItemsApi` when it's `true` and the real, `fetchApi`-backed implementation when it's `false`.

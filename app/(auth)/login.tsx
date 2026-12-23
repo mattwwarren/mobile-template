@@ -15,11 +15,12 @@ import { useAuth } from '@/auth'
 import { borderRadius, colors, fontSize, spacing } from '@/lib/theme'
 
 export default function LoginScreen() {
-  const { login } = useAuth()
+  const { login, error: providerError } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const visibleError = error ?? providerError?.message ?? null
 
   const handleLogin = async () => {
     setError(null)
@@ -68,7 +69,7 @@ export default function LoginScreen() {
             editable={!isSubmitting}
           />
 
-          {error ? <Text style={styles.error}>{error}</Text> : null}
+          {visibleError ? <Text style={styles.error}>{visibleError}</Text> : null}
 
           <Pressable
             style={[styles.button, isSubmitting && styles.buttonDisabled]}

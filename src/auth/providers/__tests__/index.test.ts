@@ -19,7 +19,11 @@ jest.mock('../mock', () => {
   return { ...actual, createMockProvider: jest.fn(actual.createMockProvider) }
 })
 
-const SecureStore = jest.requireMock('expo-secure-store') as { getItemAsync: jest.Mock }
+const SecureStore = jest.requireMock('expo-secure-store') as {
+  getItemAsync: jest.Mock
+  setItemAsync: jest.Mock
+  deleteItemAsync: jest.Mock
+}
 const { createOryProvider, resetOryAuth } = jest.requireMock('../ory') as {
   createOryProvider: jest.Mock
   resetOryAuth: () => void
@@ -38,6 +42,8 @@ beforeEach(() => {
   jest.clearAllMocks()
   resetOryAuth()
   SecureStore.getItemAsync.mockResolvedValue(null)
+  SecureStore.setItemAsync.mockResolvedValue(undefined)
+  SecureStore.deleteItemAsync.mockResolvedValue(undefined)
 })
 
 describe('createAuthProvider', () => {
@@ -55,6 +61,21 @@ describe('createAuthProvider', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false))
     expect(result.current.status).toBeUndefined()
     expect(result.current.error).toBeNull()
+  })
+
+  it('restores the mock user and repopulates only the mock API token', async () => {
+    const mockUser = { id: '1', email: 'dev@example.com', name: 'Dev User' }
+    SecureStore.getItemAsync.mockImplementation((key: string) =>
+      Promise.resolve(key === 'mock_auth_user' ? JSON.stringify(mockUser) : null)
+    )
+    const provider = createAuthProvider('mock')
+    const { result } = await renderHook(() => provider.useAuthState())
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+
+    expect(result.current.user).toEqual(mockUser)
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith('mock_auth_token', 'mock-dev-token')
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalledWith('auth_token', expect.anything())
   })
 
   it.each<AuthProviderType>([

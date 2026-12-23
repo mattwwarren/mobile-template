@@ -4,7 +4,7 @@ Get the mobile app running in 5 steps.
 
 ## Prerequisites
 
-- Node.js >= 18
+- Node.js 24.x
 - Expo Go app on your phone (or iOS Simulator / Android Emulator)
 
 ## Steps
@@ -33,9 +33,18 @@ Edit `.env` as needed:
 EXPO_PUBLIC_API_URL=http://localhost:8000
 EXPO_PUBLIC_USE_MOCKS=true
 EXPO_PUBLIC_AUTH_PROVIDER=mock
+EXPO_PUBLIC_ORY_SDK_URL=
 ```
 
 Leave `EXPO_PUBLIC_USE_MOCKS=true` to try items and dashboard statistics without a backend. You can skip optional type generation and start the app in step 5. Type generation requires an exported OpenAPI specification.
+
+For Ory native sessions, install the pinned SDK with
+`npm install --save-exact @ory/client-fetch@1.22.66`, set
+`EXPO_PUBLIC_AUTH_PROVIDER=ory`, set `EXPO_PUBLIC_USE_MOCKS=false`, and point
+`EXPO_PUBLIC_ORY_SDK_URL` to an HTTPS Kratos public base and
+`EXPO_PUBLIC_API_URL` to an HTTPS gateway base. The gateway validates opaque
+Bearer tokens through Kratos `whoami`; the app does not use browser cookies or
+send Ory tokens to Socket.IO.
 
 ### 4. Generate Types (Optional)
 

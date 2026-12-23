@@ -1,0 +1,515 @@
+{
+  "meta": {
+    "kratos_version": "v26.2.0",
+    "kratos_version_output": [
+      "Version:\t\t\tv26.2.0",
+      "Build Commit:\t9d7085948039ffb8960160d4979f71527b5cf4d5",
+      "Build Timestamp:\t2026-03-20T13:49:31Z"
+    ],
+    "image": "oryd/kratos:v26.2.0",
+    "image_digest": "oryd/kratos@sha256:2a13bb8d362c7a7ae33bd7c0f5168aee46921f15c916a06346db91c06dc76643",
+    "captured_at": "2026-12-23T16:42:38Z",
+    "flow_type": "native (API)",
+    "config": {
+      "session.lifespan": "30s",
+      "login.lifespan": "10m",
+      "method": "password",
+      "identifier": "email",
+      "dsn": "memory",
+      "serve": "--dev"
+    },
+    "redaction": "Session tokens, passwords, emails, identity/session/address/device ids and device IPs replaced with placeholders of the same type. Flow ids, timestamps and all other content are as received.",
+    "revocation_method": "DELETE /admin/sessions/{id} (204)"
+  },
+  "captures": {
+    "login_flow_create": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "id": "42712df5-8c76-490c-9715-8e50cfa85e8b",
+        "organization_id": null,
+        "type": "api",
+        "expires_at": "2026-12-23T16:52:00.319046796Z",
+        "issued_at": "2026-12-23T16:42:00.319046796Z",
+        "request_url": "http://127.0.0.1:32997/self-service/login/api",
+        "ui": {
+          "action": "http://127.0.0.1:4433/self-service/login?flow=42712df5-8c76-490c-9715-8e50cfa85e8b",
+          "method": "POST",
+          "nodes": [
+            {
+              "type": "input",
+              "group": "default",
+              "attributes": {
+                "name": "csrf_token",
+                "type": "hidden",
+                "value": "",
+                "required": true,
+                "disabled": false,
+                "node_type": "input"
+              },
+              "messages": [],
+              "meta": {}
+            },
+            {
+              "type": "input",
+              "group": "default",
+              "attributes": {
+                "name": "identifier",
+                "type": "text",
+                "value": "",
+                "required": true,
+                "disabled": false,
+                "node_type": "input"
+              },
+              "messages": [],
+              "meta": {
+                "label": {
+                  "id": 1070002,
+                  "text": "E-Mail",
+                  "type": "info",
+                  "context": {
+                    "name": "traits.email",
+                    "title": "E-Mail"
+                  }
+                }
+              }
+            },
+            {
+              "type": "input",
+              "group": "password",
+              "attributes": {
+                "name": "password",
+                "type": "password",
+                "required": true,
+                "autocomplete": "current-password",
+                "disabled": false,
+                "node_type": "input"
+              },
+              "messages": [],
+              "meta": {
+                "label": {
+                  "id": 1070001,
+                  "text": "Password",
+                  "type": "info"
+                }
+              }
+            },
+            {
+              "type": "input",
+              "group": "password",
+              "attributes": {
+                "name": "method",
+                "type": "submit",
+                "value": "password",
+                "disabled": false,
+                "node_type": "input"
+              },
+              "messages": [],
+              "meta": {
+                "label": {
+                  "id": 1010022,
+                  "text": "Sign in with password",
+                  "type": "info"
+                }
+              }
+            }
+          ]
+        },
+        "created_at": "2026-12-23T16:42:00.320401Z",
+        "updated_at": "2026-12-23T16:42:00.320401Z",
+        "refresh": false,
+        "requested_aal": "aal1",
+        "state": "choose_method"
+      }
+    },
+    "password_submit_success": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "session_token": "ory_st_REDACTED_1",
+        "session": {
+          "id": "11111111-0000-4000-8000-000000000001",
+          "active": true,
+          "expires_at": "2026-12-23T16:42:30.597866332Z",
+          "authenticated_at": "2026-12-23T16:42:00.597866332Z",
+          "authenticator_assurance_level": "aal1",
+          "authentication_methods": [
+            {
+              "method": "password",
+              "aal": "aal1",
+              "completed_at": "2026-12-23T16:42:00.597673942Z"
+            }
+          ],
+          "issued_at": "2026-12-23T16:42:00.597866332Z",
+          "identity": {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "schema_id": "default",
+            "schema_url": "http://127.0.0.1:4433/schemas/ZGVmYXVsdA",
+            "state": "active",
+            "state_changed_at": "2026-12-23T16:42:00.044928726Z",
+            "traits": {
+              "email": "user1@example.com"
+            },
+            "metadata_public": null,
+            "created_at": "2026-12-23T16:42:00.046325Z",
+            "updated_at": "2026-12-23T16:42:00.046325Z",
+            "organization_id": null
+          },
+          "devices": [
+            {
+              "id": "33333333-0000-4000-8000-000000000001",
+              "ip_address": "192.0.2.1",
+              "user_agent": "Python-urllib/3.13",
+              "location": ""
+            }
+          ]
+        },
+        "continue_with": null
+      }
+    },
+    "whoami_valid": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "id": "11111111-0000-4000-8000-000000000001",
+        "active": true,
+        "expires_at": "2026-12-23T16:42:30.597866332Z",
+        "authenticated_at": "2026-12-23T16:42:00.597866332Z",
+        "authenticator_assurance_level": "aal1",
+        "authentication_methods": [
+          {
+            "method": "password",
+            "aal": "aal1",
+            "completed_at": "2026-12-23T16:42:00.597673942Z"
+          }
+        ],
+        "issued_at": "2026-12-23T16:42:00.597866332Z",
+        "identity": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "schema_id": "default",
+          "schema_url": "http://127.0.0.1:4433/schemas/ZGVmYXVsdA",
+          "state": "active",
+          "state_changed_at": "2026-12-23T16:42:00.044928726Z",
+          "traits": {
+            "email": "user1@example.com"
+          },
+          "metadata_public": null,
+          "created_at": "2026-12-23T16:42:00.046325Z",
+          "updated_at": "2026-12-23T16:42:00.046325Z",
+          "organization_id": null
+        },
+        "devices": [
+          {
+            "id": "33333333-0000-4000-8000-000000000001",
+            "ip_address": "192.0.2.1",
+            "user_agent": "Python-urllib/3.13",
+            "location": ""
+          }
+        ]
+      }
+    },
+    "password_submit_wrong_password": {
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "id": "ce61da77-e094-4962-80b6-bfa3533d3a53",
+        "organization_id": null,
+        "type": "api",
+        "expires_at": "2026-12-23T16:52:00.608710786Z",
+        "issued_at": "2026-12-23T16:42:00.608710786Z",
+        "request_url": "http://127.0.0.1:32997/self-service/login/api",
+        "ui": {
+          "action": "http://127.0.0.1:4433/self-service/login?flow=ce61da77-e094-4962-80b6-bfa3533d3a53",
+          "method": "POST",
+          "nodes": [
+            {
+              "type": "input",
+              "group": "default",
+              "attributes": {
+                "name": "csrf_token",
+                "type": "hidden",
+                "value": "",
+                "required": true,
+                "disabled": false,
+                "node_type": "input"
+              },
+              "messages": [],
+              "meta": {}
+            },
+            {
+              "type": "input",
+              "group": "default",
+              "attributes": {
+                "name": "identifier",
+                "type": "text",
+                "value": "user1@example.com",
+                "required": true,
+                "disabled": false,
+                "node_type": "input"
+              },
+              "messages": [],
+              "meta": {
+                "label": {
+                  "id": 1070002,
+                  "text": "E-Mail",
+                  "type": "info",
+                  "context": {
+                    "name": "traits.email",
+                    "title": "E-Mail"
+                  }
+                }
+              }
+            },
+            {
+              "type": "input",
+              "group": "password",
+              "attributes": {
+                "name": "password",
+                "type": "password",
+                "required": true,
+                "autocomplete": "current-password",
+                "disabled": false,
+                "node_type": "input"
+              },
+              "messages": [],
+              "meta": {
+                "label": {
+                  "id": 1070001,
+                  "text": "Password",
+                  "type": "info"
+                }
+              }
+            },
+            {
+              "type": "input",
+              "group": "password",
+              "attributes": {
+                "name": "method",
+                "type": "submit",
+                "value": "password",
+                "disabled": false,
+                "node_type": "input"
+              },
+              "messages": [],
+              "meta": {
+                "label": {
+                  "id": 1010022,
+                  "text": "Sign in with password",
+                  "type": "info"
+                }
+              }
+            }
+          ],
+          "messages": [
+            {
+              "id": 4000006,
+              "text": "The provided credentials are invalid, check for spelling mistakes in your password or username, email address, or phone number.",
+              "type": "error"
+            }
+          ]
+        },
+        "created_at": "2026-12-23T16:42:00.610747Z",
+        "updated_at": "2026-12-23T16:42:00.610747Z",
+        "refresh": false,
+        "requested_aal": "aal1",
+        "state": "choose_method"
+      }
+    },
+    "password_submit_disabled_identity": {
+      "status": 401,
+      "content_type": "application/json",
+      "body": {
+        "error": {
+          "code": 401,
+          "status": "Unauthorized",
+          "reason": "This account was disabled.",
+          "details": {
+            "identity_id": "00000000-0000-4000-8000-000000000002"
+          },
+          "message": "identity is disabled"
+        }
+      }
+    },
+    "whoami_invalid_token": {
+      "status": 401,
+      "content_type": "application/json",
+      "body": {
+        "error": {
+          "code": 401,
+          "status": "Unauthorized",
+          "reason": "No valid session credentials found in the request.",
+          "message": "The request could not be authorized"
+        }
+      }
+    },
+    "whoami_revoked_token": {
+      "status": 401,
+      "content_type": "application/json",
+      "body": {
+        "error": {
+          "code": 401,
+          "status": "Unauthorized",
+          "reason": "No valid session credentials found in the request.",
+          "message": "The request could not be authorized"
+        }
+      }
+    },
+    "logout_success": {
+      "status": 204,
+      "content_type": null,
+      "body_empty": true,
+      "body": ""
+    },
+    "whoami_after_logout": {
+      "status": 401,
+      "content_type": "application/json",
+      "body": {
+        "error": {
+          "code": 401,
+          "status": "Unauthorized",
+          "reason": "No valid session credentials found in the request.",
+          "message": "The request could not be authorized"
+        }
+      }
+    },
+    "whoami_expired_token": {
+      "status": 401,
+      "content_type": "application/json",
+      "body": {
+        "error": {
+          "code": 401,
+          "status": "Unauthorized",
+          "reason": "No valid session credentials found in the request.",
+          "message": "The request could not be authorized"
+        }
+      }
+    }
+  },
+  "additional_captures": {
+    "password_submit_disabled_identity_wrong_password": {
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "id": "158c0638-62c8-4525-936d-f420b9e1d176",
+        "organization_id": null,
+        "type": "api",
+        "expires_at": "2026-12-23T16:52:01.25455039Z",
+        "issued_at": "2026-12-23T16:42:01.25455039Z",
+        "request_url": "http://127.0.0.1:32997/self-service/login/api",
+        "ui": {
+          "action": "http://127.0.0.1:4433/self-service/login?flow=158c0638-62c8-4525-936d-f420b9e1d176",
+          "method": "POST",
+          "nodes": [
+            {
+              "type": "input",
+              "group": "default",
+              "attributes": {
+                "name": "csrf_token",
+                "type": "hidden",
+                "value": "",
+                "required": true,
+                "disabled": false,
+                "node_type": "input"
+              },
+              "messages": [],
+              "meta": {}
+            },
+            {
+              "type": "input",
+              "group": "default",
+              "attributes": {
+                "name": "identifier",
+                "type": "text",
+                "value": "user2@example.com",
+                "required": true,
+                "disabled": false,
+                "node_type": "input"
+              },
+              "messages": [],
+              "meta": {
+                "label": {
+                  "id": 1070002,
+                  "text": "E-Mail",
+                  "type": "info",
+                  "context": {
+                    "name": "traits.email",
+                    "title": "E-Mail"
+                  }
+                }
+              }
+            },
+            {
+              "type": "input",
+              "group": "password",
+              "attributes": {
+                "name": "password",
+                "type": "password",
+                "required": true,
+                "autocomplete": "current-password",
+                "disabled": false,
+                "node_type": "input"
+              },
+              "messages": [],
+              "meta": {
+                "label": {
+                  "id": 1070001,
+                  "text": "Password",
+                  "type": "info"
+                }
+              }
+            },
+            {
+              "type": "input",
+              "group": "password",
+              "attributes": {
+                "name": "method",
+                "type": "submit",
+                "value": "password",
+                "disabled": false,
+                "node_type": "input"
+              },
+              "messages": [],
+              "meta": {
+                "label": {
+                  "id": 1010022,
+                  "text": "Sign in with password",
+                  "type": "info"
+                }
+              }
+            }
+          ],
+          "messages": [
+            {
+              "id": 4000006,
+              "text": "The provided credentials are invalid, check for spelling mistakes in your password or username, email address, or phone number.",
+              "type": "error"
+            }
+          ]
+        },
+        "created_at": "2026-12-23T16:42:01.256875Z",
+        "updated_at": "2026-12-23T16:42:01.256875Z",
+        "refresh": false,
+        "requested_aal": "aal1",
+        "state": "choose_method"
+      }
+    },
+    "logout_already_logged_out_token": {
+      "status": 204,
+      "content_type": null,
+      "body_empty": true,
+      "body": ""
+    },
+    "whoami_identity_disabled_after_login": {
+      "status": 401,
+      "content_type": "application/json",
+      "body": {
+        "error": {
+          "code": 401,
+          "status": "Unauthorized",
+          "reason": "No valid session credentials found in the request.",
+          "message": "The request could not be authorized"
+        }
+      }
+    }
+  }
+}

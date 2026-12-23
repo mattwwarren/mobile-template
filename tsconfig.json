@@ -12,6 +12,13 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["app/**/*.ts", "app/**/*.tsx", "src/**/*.ts", "src/**/*.tsx"],
+  "include": [
+    "app/**/*.ts",
+    "app/**/*.tsx",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "tests/native/**/*.ts",
+    "tests/native/**/*.tsx"
+  ],
   "exclude": ["node_modules", "src/**/*.test.*"]
 }

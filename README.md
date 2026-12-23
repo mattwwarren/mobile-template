@@ -15,7 +15,7 @@ This template provides a complete mobile application scaffold with:
 
 ## Prerequisites
 
-- **Node.js** >= 20.19.4 (required by React Native 0.86; Node 20.19.4+, 22.13+, or 24.3+)
+- **Node.js** 24.x (matches this project's `package.json` engine)
 - **npm** >= 9
 - **Expo Go** app on your phone (for physical device testing), OR
 - **iOS Simulator** (macOS only, requires Xcode), OR
@@ -105,7 +105,7 @@ EXPO_PUBLIC_USE_MOCKS=false
 Copier and `.env.example` default `EXPO_PUBLIC_USE_MOCKS` to `true`. Only the exact value `true` selects the in-memory `mockItemsApi` for items and dashboard statistics. Set it to `false` and configure `EXPO_PUBLIC_API_URL` to use a running backend. An unset flag also selects the real API.
 
 The `fetchApi` wrapper in `src/api/client.ts` handles:
-- Bearer token authentication via `expo-secure-store`
+- Provider-specific SecureStore credentials and Bearer authentication
 - Base URL configuration
 - Error handling
 
@@ -144,12 +144,184 @@ Configure via `EXPO_PUBLIC_AUTH_PROVIDER` in `.env`.
 The `ory` provider uses Ory Kratos **native (API) flows**: the login screen's
 email + password are submitted to a native login flow, and the returned session
 token is stored in `expo-secure-store` and validated on launch via
-`toSession` with the `X-Session-Token` header. No cookies or browser redirects.
+`toSession` with the `X-Session-Token` header. Install the pinned SDK with:
 
-1. `npm install @ory/client-fetch` (optional dependency; without it the
-   provider reports a clear error instead of crashing the bundle)
-2. Set `EXPO_PUBLIC_AUTH_PROVIDER=ory` and `EXPO_PUBLIC_ORY_SDK_URL` (your Ory
-   project / Kratos public URL) in `.env`
+```bash
+npm install --save-exact @ory/client-fetch@1.22.66
+```
+
+Set these values in `.env`:
+
+```bash
+EXPO_PUBLIC_AUTH_PROVIDER=ory
+EXPO_PUBLIC_USE_MOCKS=false
+EXPO_PUBLIC_ORY_SDK_URL=https://kratos.example.test
+EXPO_PUBLIC_API_URL=https://gateway.example.test
+```
+
+Both bases must be explicit HTTPS URLs without credentials, query strings or
+fragments. Keep `EXPO_PUBLIC_ORY_SDK_URL` pointed at Kratos and
+`EXPO_PUBLIC_API_URL` pointed at the trusted application gateway. Kratos
+requests use the SDK's native flow endpoints and `X-Session-Token`; protected
+application requests send one opaque `Authorization: Bearer` token to the
+gateway. The gateway must validate that token by calling Kratos `whoami`. The
+app does not share browser cookies, follow flow-provided action URLs, interpret
+JWT contents or embed credentials.
+
+Gateway `401` responses trigger one coalesced Kratos `whoami` revalidation and
+are returned to the caller without replaying the operation. Only a confirmed
+Kratos `401` or explicit inactive session ends the local session. A service
+`403` remains an authorization denial; network and server errors keep the
+stored session for retry. Socket.IO does not receive Ory session tokens because
+its WebSocket host is separate from the trusted API gateway. The Ory SDK must
+resolve to exactly `1.22.66`; a missing or incomplete runtime export reports:
+`Ory SDK (@ory/client-fetch) is not installed correctly. Run: npm install --save-exact @ory/client-fetch@1.22.66`.
+If `EXPO_PUBLIC_ORY_SDK_URL` is missing, the provider reports
+`EXPO_PUBLIC_ORY_SDK_URL environment variable is required for Ory authentication`.
+
+The pinned Kratos baseline classifies a disabled identity from its `401` error
+body fields `error.message` (`identity is disabled`) and `error.reason`
+(`This account was disabled.`); it has no UI message ID. The app shows
+`Your account is disabled. Contact your administrator.`. Ordinary invalid
+credentials show `Invalid email or password`. Restore and
+logout warnings stay in provider memory and appear in the login form after the
+root route returns to `/`; successful logout remains silent. No raw SDK errors,
+response bodies, headers or credentials are shown.
+
+Ory reports fixed, application-owned messages for the other outcomes:
+
+- Missing credentials: `Email and password are required`.
+- Sign-in network or server failure: `Sign-in is temporarily unavailable. Please try again.`
+- Invalid login response: `Unable to sign in. Please try again.`
+- Token storage failure: `Unable to save your session on this device. Please try again.`
+- Invalid SDK URL: `EXPO_PUBLIC_ORY_SDK_URL must be a trusted HTTPS base URL.`
+- Session access denied: `Access to your session was denied. Contact your administrator.`
+- Session verification outage: `Unable to verify your session right now. Please try again.`
+- Invalid session response: `Unable to verify your session. Please try again.`
+- SecureStore read failure: `Unable to read your saved session. Please try again.`
+- Confirmed session expiry or revocation: `Your session has ended. Please sign in again.`
+- Failed cleanup of an expired session: `Your session has ended, but the saved session could not be removed from this device.`
+- Gateway `401`: `Authentication was rejected.`. Gateway `403`: `You do not have permission to perform this action.`
+- Gateway network or `5xx`: `The service is temporarily unavailable. Please try again.`
+- Other gateway failures: `The request could not be completed.`
+- Untrusted gateway target or redirect: `The request was blocked for your security.`
+- Invalid gateway URL: `EXPO_PUBLIC_API_URL must be a trusted HTTPS base URL.`
+- Unconfirmed revocation with local cleanup: `Signed out on this device. Your session may still be active on the server.`
+- Confirmed revocation with failed local cleanup: `Your session was revoked, but the saved session could not be removed from this device.`
+- Unconfirmed revocation and failed local cleanup: `Sign-out is incomplete. Your session may still be active on the server and saved on this device.`
+- No stored token and failed local cleanup: `The saved session could not be removed from this device.`
+
+Cold-start `401` or explicit inactivity stays silent when local cleanup succeeds.
+A `403`, outage or malformed response preserves the stored token. Provider
+warnings remain visible after navigation until another login submission,
+successful login or provider reset clears them.
+
+### Shared native-session integration gate
+
+`scripts/test-ory-session.mjs` is an external gate for a disposable generated
+Ory project and a dedicated Android emulator. It stages
+`tests/native/ory-session.tsx` only in that project, runs TypeScript, builds and
+installs a release app, then invokes the supplied fixture driver. The driver
+owns test identities, masked credential entry, server controls, exact UI text
+checks and redacted gateway/`whoami` evidence. Neither harness file is copied
+into ordinary Copier output.
+
+Provide these non-secret gate inputs in the process environment:
+
+```bash
+ORY_GATE_PROJECT=/absolute/path/to/generated-project
+ORY_GATE_DEVICE_SERIAL=emulator-5556
+ORY_GATE_DRIVER=/absolute/path/to/ory-gate-driver
+EXPO_PUBLIC_ORY_SDK_URL=https://kratos.example.test
+EXPO_PUBLIC_API_URL=https://gateway.example.test
+ORY_GATE_EXPECTED_IDENTITY_ID=identity-from-test-fixture
+ORY_GATE_PROTECTED_PATH=/protected/resource
+ORY_GATE_DENIED_PATH=/protected/denied-resource
+node scripts/test-ory-session.mjs
+```
+
+The staged route is `app/ory-session-test.tsx`. The host opens it with
+`adb shell am start` as
+`<scheme>:///ory-session-test?step=<step>&run=<id>`, where `<scheme>` is
+`expo.scheme` and the target package is `expo.android.package` from the generated
+`app.json`. The route writes one `ORY_GATE_PHASE:<phase> run=<id>` line to
+logcat (tag `ReactNativeJS`). A phase passes only when its own marker appears:
+
+Phases run in this order. "Relaunch" force-stops the app and opens it again
+first; a phase without a driver action makes no driver call.
+
+- `disabled`: action `disabled`, step `disabled`, marker `disabled_rejected`
+- `invited`: action `invited`, step `session`, marker `authorized_after_denial`
+- `invited_restore`: relaunch, step `session`, marker `authorized_after_denial`
+- `outage`: action `outage`, relaunch, step `restore_blocked`, marker `restore_blocked`
+- `recover`: action `recover`, relaunch, step `session`, marker `authorized_after_denial`
+- `expire`: action `expire`, step `rejected`, marker `session_ended`
+- `expire_restore`: relaunch, step `signed_out`, marker `signed_out`
+- `revoke`: action `revoke`, step `rejected`, marker `session_ended`
+- `revoke_restore`: relaunch, step `signed_out`, marker `signed_out`
+- `logout_failure`: action `logout-failure`, step `signed_in`, marker `signed_in`
+- `logout_failure_result`: step `logout_unconfirmed`, marker `logout_unconfirmed`
+- `logout`: action `logout`, step `hold_token`, marker `token_held`
+- `logout_result`: step `old_token`, marker `old_token_rejected`
+- `logout_restore`: relaunch, step `signed_out`, marker `signed_out`
+
+The `old_token` step keeps the signed-out token in test memory only and requires
+both Kratos `whoami` and the protected gateway route to reject it with `401`.
+
+Any other marker (`request_failed`, `identity_mismatch`, `unexpected_state`,
+`unknown_step`) fails the gate, as does no marker within 60 seconds
+(`ORY_GATE_MARKER_TIMEOUT_MS`).
+
+The host invokes the driver as
+`driver --device <serial> --action <action> --stage <prepare|verify>`. `prepare`
+runs before the host opens the route: set up the server state and enter
+credentials. `verify` runs after the host has returned the app to `/`: check the
+visible text. Each call must exit zero and emit exactly one
+`ORY_GATE_DRIVER_PASS action=<action> stage=<stage>` line. What each action must
+do:
+
+- `disabled`: in `prepare`, submit the disabled identity on the login screen and
+  leave the error showing. In `verify`, check the disabled-account text on login
+  and that nothing was stored.
+- `invited`: in `prepare`, sign in as the activated invitee and check that the
+  earlier error is gone. In `verify`, check that no authentication warning shows.
+- `outage`: in `prepare`, make Kratos `whoami` fail transiently while the app is
+  still signed in; the host then relaunches it. In `verify`, check the
+  verification-unavailable text on login.
+- `recover`: in `prepare`, restore `whoami`; the host then relaunches the app. In
+  `verify`, check that the session returned without credential entry and without
+  a stale warning.
+- `expire`, `revoke`: in `prepare`, sign in if needed, then end the server
+  session and leave the app running and signed in.
+- `logout-failure`: in `prepare`, sign in and make remote logout fail. In
+  `verify`, press Sign Out in Settings and check the warning on login.
+- `logout`: in `prepare`, restore the server, revoke the session left by
+  `logout-failure` and sign in again. In `verify`, press Sign Out in Settings and
+  check that login shows no warning.
+
+The gate reports bounded pass/fail markers only. Keep passwords and session tokens inside the
+driver's masked UI and server-control paths; never put them in arguments, build
+environment, bundles, logs or artifacts.
+
+Once the generated project is accepted, the gate ends with one summary line, on
+success and on failure:
+
+```text
+ORY_GATE_SUMMARY result=<pass|fail> sdk=<installed SDK version> template=<_commit|unknown> phases=<name>:<pass|fail|not_run>,...
+```
+
+The driver, or the gate that runs this script, owns destroying the disposable
+identities, sessions and server data, and recording the server versions (Kratos
+and gateway) beside that line. The script cannot observe either one.
+
+The driver must verify disabled login and empty storage, invited-user login,
+force-stop restore, a protected success, a `403` followed by another protected
+success, outage retention and recovery, expiry and revocation cleanup, warning
+visibility after Settings unmount, and successful server logout with rejection
+of the old token. Correlated redacted proxy evidence must show bearer validation
+through Kratos `whoami` and no raw session token forwarded upstream. The live
+shared-gateway scenario is separate from ordinary Jest; it requires the gateway
+integration environment.
 
 Tokens are stored securely using `expo-secure-store` (device keychain/keystore).
 

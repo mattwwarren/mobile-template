@@ -173,10 +173,10 @@ describe('validate-template.yml workflow policy', () => {
   })
 
   describe('Generated project matrix and isolation', () => {
-    it('runs all three named variants independently', () => {
+    it('runs the original three variants and the Ory variant independently', () => {
       for (const job of [generatedJob, validateJob]) {
         expect(job).toMatch(/^ {6}fail-fast: false$/m)
-        for (const name of ['default', 'auth-enabled', 'eas-disabled']) {
+        for (const name of ['default', 'auth-enabled', 'eas-disabled', 'ory']) {
           expect(job).toMatch(new RegExp(`^          - name: ${name}$`, 'm'))
         }
       }
@@ -201,7 +201,48 @@ describe('validate-template.yml workflow policy', () => {
         expect(job).toContain('--data project_slug=no-eas-app')
         expect(job).toContain('--data bundle_id=com.example.noeasapp')
         expect(job).toContain('--data enable_eas=false')
+        expect(job).toContain('--data project_name="Ory App"')
+        expect(job).toContain(
+          '--data auth_enabled=true --data auth_provider=ory --data use_mocks=false'
+        )
+        expect(job).toContain('api_url: https://gateway.example.test')
+        expect(job).toContain('ory_sdk_url: https://ory.example.test')
       }
+    })
+
+    it('verifies Ory Copier answers, generated environment, and production build environment', () => {
+      const answersStep = generatedStep('Verify generated Copier answers')
+      expect(answersStep).toContain('AUTH_PROVIDER: ${{ matrix.config.auth_provider }}')
+      expect(answersStep).toContain('USE_MOCKS: ${{ matrix.config.use_mocks }}')
+      expect(answersStep).toContain('EXPO_PUBLIC_AUTH_PROVIDER')
+      // Generated projects get no placeholder URL, so the provider's
+      // "environment variable is required" error stays visible.
+      expect(answersStep).toContain('"EXPO_PUBLIC_ORY_SDK_URL": "",')
+      expect(generatedStep('Verify generated project isolation')).toContain(
+        "grep -Fx 'EXPO_PUBLIC_ORY_SDK_URL=' .env"
+      )
+      expect(readFileSync(join(projectRoot, 'scripts/templatize.sh'), 'utf-8')).not.toContain(
+        'EXPO_PUBLIC_ORY_SDK_URL'
+      )
+
+      const iosBundleStep = validationStep('Export production iOS bundle')
+      const androidBuildStep = validationStep('Build Android release APK')
+      for (const buildStep of [iosBundleStep, androidBuildStep]) {
+        expect(buildStep).toContain('EXPO_PUBLIC_AUTH_PROVIDER: ${{ matrix.config.auth_provider }}')
+        expect(buildStep).toContain('EXPO_PUBLIC_API_URL: ${{ matrix.config.api_url }}')
+        expect(buildStep).toContain('EXPO_PUBLIC_ORY_SDK_URL: ${{ matrix.config.ory_sdk_url }}')
+      }
+    })
+
+    it('renders mock for enabled auth without an implemented provider', () => {
+      const templatize = readFileSync(join(projectRoot, 'scripts/templatize.sh'), 'utf-8')
+      expect(templatize).toContain(
+        "EXPO_PUBLIC_AUTH_PROVIDER={{ 'ory' if auth_enabled and auth_provider == 'ory' else 'mock' }}"
+      )
+      const step = generatedStep('Verify enabled auth without a provider renders mock')
+      expect(step).toContain('--data project_name="No Provider App"')
+      expect(step).toContain('--data auth_enabled=true --data auth_provider=none')
+      expect(step).toContain("grep -Fx 'EXPO_PUBLIC_AUTH_PROVIDER=mock'")
     })
 
     it('creates one fresh destination outside the checkout and uses strict Copier setup', () => {
@@ -251,6 +292,9 @@ describe('validate-template.yml workflow policy', () => {
       expect(destinationStep).toContain("printf 'MOBILE_TEMPLATE_PROJECT=%s")
       expect(destinationStep).toContain('"$project" >> "$GITHUB_ENV"')
       expect(isolationStep).toContain('cmp -s .env.example .env')
+      expect(isolationStep).toContain(
+        `grep -Fx 'EXPO_PUBLIC_AUTH_PROVIDER=${workflowExpression('matrix.config.auth_provider')}' .env`
+      )
       expect(isolationStep).toContain('test -s package-lock.json')
       expect(isolationStep).toContain('remote_output="$(git -C "$MOBILE_TEMPLATE_PROJECT" remote)"')
       expect(isolationStep).toContain('if [ -n "$remote_output" ]; then')
@@ -360,6 +404,7 @@ describe('validate-template.yml workflow policy', () => {
         .map((step) => step.split('\n')[0])
       expect(conditionalSteps).toEqual([
         '      - name: Check Copier Python files with Ruff',
+        '      - name: Verify enabled auth without a provider renders mock',
         '      - name: Verify previous-tag Copier update',
         '      - name: Verify EAS config present',
         '      - name: Verify EAS config absent',
@@ -483,7 +528,7 @@ describe('validate-template.yml workflow policy', () => {
       expect(bootStep).toContain(
         `EXPECTED_SCREEN_MARKER: ${workflowExpression('matrix.config.expected_screen')}`
       )
-      expect(validateJob.match(/^ {12}expected_screen: '[^']+'$/gm)).toHaveLength(3)
+      expect(validateJob.match(/^ {12}expected_screen: '[^']+'$/gm)).toHaveLength(4)
       expect(bootStep).toContain('FATAL EXCEPTION')
       expect(bootStep).toContain('Process: $MOBILE_TEMPLATE_PACKAGE_ID,')
       expect(bootStep).toContain('trap finish EXIT')

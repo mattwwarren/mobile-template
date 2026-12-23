@@ -79,6 +79,11 @@ EXCLUDE_PATTERNS=(
     # template repo, not in a generated project that never receives the file.
     "tests/policy/validate-template-workflow.test.ts"
     "tests/policy/eas-toggle.test.ts"
+    # The live Ory harness runs only in its disposable generated project.
+    "scripts/test-ory-session.mjs"
+    "tests/native/ory-session.tsx"
+    "tests/app/ory-session-gate.test.tsx"
+    "tests/policy/ory-gate-script.test.ts"
     # Phase completion files
     "phase-*-complete.md"
 )
@@ -101,7 +106,6 @@ PLACEHOLDER_NAME="__PROJECT_NAME__"
 SED_SLUG='\x7B\x7B project_slug \x7D\x7D'
 SED_NAME='\x7B\x7B project_name \x7D\x7D'
 SED_BUNDLE_ID='\x7B\x7B bundle_id \x7D\x7D'
-SED_API_URL='\x7B\x7B api_url \x7D\x7D'
 
 # Keep the EAS dependency identifier centralized while sourcing its version
 # from the runnable project config.
@@ -145,8 +149,9 @@ fi
 
 # .env.example -> .env.example.jinja
 if [[ -f "${OUTPUT_DIR}/.env.example" ]]; then
-    sed -i "s|EXPO_PUBLIC_API_URL=http://localhost:8000|EXPO_PUBLIC_API_URL=${SED_API_URL}|g" "${OUTPUT_DIR}/.env.example"
+    sed -i "s|EXPO_PUBLIC_API_URL=http://localhost:8000|EXPO_PUBLIC_API_URL={{ api_url }}|g" "${OUTPUT_DIR}/.env.example"
     sed -i "s|EXPO_PUBLIC_USE_MOCKS=true|EXPO_PUBLIC_USE_MOCKS={{ 'true' if use_mocks else 'false' }}|g" "${OUTPUT_DIR}/.env.example"
+    sed -i "s|EXPO_PUBLIC_AUTH_PROVIDER=mock|EXPO_PUBLIC_AUTH_PROVIDER={{ 'ory' if auth_enabled and auth_provider == 'ory' else 'mock' }}|g" "${OUTPUT_DIR}/.env.example"
     mv "${OUTPUT_DIR}/.env.example" "${OUTPUT_DIR}/.env.example.jinja"
     echo "  Templated: .env.example -> .env.example.jinja"
 fi
