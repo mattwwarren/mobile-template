@@ -41,29 +41,35 @@ export class ApiError extends Error {
   }
 }
 
-export type OrySessionRevalidator = (token: string) => Promise<void>
+/** What the Ory provider lends the API layer, so API code never imports the provider. */
+export interface OrySessionBridge {
+  /** Token of a validated, active session; null when there is none. */
+  activeToken: () => string | null
+  /** Live check of the session behind a token the gateway rejected. */
+  revalidate: (token: string) => Promise<void>
+}
 
-let orySessionRevalidator: OrySessionRevalidator | null = null
+let orySession: OrySessionBridge | null = null
 const activeRevalidations = new Map<string, Promise<void>>()
 
-/** Register the Ory provider's live-session check without coupling API code to the provider. */
-export function registerOrySessionRevalidator(revalidator: OrySessionRevalidator): () => void {
+/** Register the Ory provider's session. Returns the function that removes it. */
+export function registerOrySession(session: OrySessionBridge): () => void {
   activeRevalidations.clear()
-  orySessionRevalidator = revalidator
+  orySession = session
   return () => {
-    if (orySessionRevalidator === revalidator) {
-      orySessionRevalidator = null
+    if (orySession === session) {
+      orySession = null
       activeRevalidations.clear()
     }
   }
 }
 
 async function revalidateOrySession(token: string): Promise<void> {
-  if (!orySessionRevalidator) return
+  if (!orySession) return
   const pending = activeRevalidations.get(token)
   if (pending) return pending
 
-  const revalidation = orySessionRevalidator(token).finally(() => {
+  const revalidation = orySession.revalidate(token).finally(() => {
     if (activeRevalidations.get(token) === revalidation) activeRevalidations.delete(token)
   })
   activeRevalidations.set(token, revalidation)
@@ -194,14 +200,17 @@ export async function fetchApi<T>(endpoint: string, options?: RequestInit): Prom
     throw nativeError(error)
   }
 
+  // Ory sends a Bearer only for a session the provider has validated; a token
+  // merely left in SecureStore is never sent.
   let token: string | null
-  try {
-    token = await getApiAuthToken()
-  } catch {
-    if (ory) {
-      throw new ApiError(0, 'Network Error', ORY_GATEWAY_MESSAGES.unavailable)
+  if (ory) {
+    token = orySession?.activeToken() ?? null
+  } else {
+    try {
+      token = await getApiAuthToken()
+    } catch {
+      throw new Error('Unable to read the saved API session')
     }
-    throw new Error('Unable to read the saved API session')
   }
 
   if (token) headers.authorization = `Bearer ${token}`

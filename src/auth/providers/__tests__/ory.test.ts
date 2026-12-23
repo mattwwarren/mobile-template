@@ -37,6 +37,9 @@ jest.mock('@ory/client-fetch', () => {
   }
 })
 
+const mockNativeFetch = jest.fn()
+jest.mock('expo/fetch', () => ({ fetch: (...args: unknown[]) => mockNativeFetch(...args) }))
+
 type OryModule = typeof import('../ory')
 // Fresh per test: jest.resetModules() below would otherwise pair a stale renderer with a new React.
 type Rntl = typeof import('@testing-library/react-native/pure')
@@ -89,6 +92,7 @@ const INVALID_PASSWORD_RESPONSE = {
 }
 
 let ory: OryModule
+let fetchApi: typeof import('@/api/client').fetchApi
 let act: Rntl['act']
 let renderHook: Rntl['renderHook']
 let waitFor: Rntl['waitFor']
@@ -106,6 +110,10 @@ beforeEach(() => {
   mockOry.updateLoginFlow.mockReset()
   mockOry.performNativeLogout.mockReset()
   process.env.EXPO_PUBLIC_ORY_SDK_URL = SDK_URL
+  process.env.EXPO_PUBLIC_AUTH_PROVIDER = 'ory'
+  process.env.EXPO_PUBLIC_API_URL = 'https://gateway.example.test'
+  mockNativeFetch.mockReset()
+  mockNativeFetch.mockResolvedValue({ ok: true, status: 204 })
 
   SecureStore = jest.requireMock('expo-secure-store')
   SecureStore.getItemAsync.mockResolvedValue(null)
@@ -115,13 +123,23 @@ beforeEach(() => {
   consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
   ;({ act, renderHook, waitFor, cleanup } = require('@testing-library/react-native/pure') as Rntl)
   ory = require('../ory') as OryModule
+  ;({ fetchApi } = require('@/api/client') as typeof import('@/api/client'))
 })
 
 afterEach(async () => {
   await cleanup()
   consoleError.mockRestore()
   delete process.env.EXPO_PUBLIC_ORY_SDK_URL
+  delete process.env.EXPO_PUBLIC_AUTH_PROVIDER
+  delete process.env.EXPO_PUBLIC_API_URL
 })
+
+async function sentAuthorization(): Promise<string | null> {
+  mockNativeFetch.mockClear()
+  await fetchApi('/protected')
+  const [, init] = mockNativeFetch.mock.calls[0] as [string, RequestInit]
+  return new Headers(init.headers).get('authorization')
+}
 
 async function mountProvider(): Promise<{
   provider: AuthProviderImplementation
@@ -664,5 +682,40 @@ describe('Ory provider — logout', () => {
       'The saved session could not be removed from this device.'
     )
     expect(result.current.user).toBeNull()
+  })
+})
+
+describe('Ory provider — gateway credential', () => {
+  it('sends the Bearer token for a validated session', async () => {
+    SecureStore.getItemAsync.mockResolvedValue(STORED_TOKEN)
+    mockOry.toSession.mockResolvedValue(SESSION)
+    await mountProvider()
+
+    expect(await sentAuthorization()).toBe(`Bearer ${STORED_TOKEN}`)
+  })
+
+  it.each([
+    ['403', () => responseError(403)],
+    ['outage', () => Object.assign(new Error('network down'), { name: 'FetchError' })],
+  ])('sends no Authorization header after a cold-restore %s', async (_name, failure) => {
+    SecureStore.getItemAsync.mockResolvedValue(STORED_TOKEN)
+    mockOry.toSession.mockRejectedValue(failure())
+    await mountProvider()
+
+    expect(await sentAuthorization()).toBeNull()
+  })
+
+  it('sends no Authorization header after a logout whose local deletion failed', async () => {
+    SecureStore.getItemAsync.mockResolvedValue(STORED_TOKEN)
+    SecureStore.deleteItemAsync.mockRejectedValue(new Error('storage canary'))
+    mockOry.toSession.mockResolvedValue(SESSION)
+    mockOry.performNativeLogout.mockRejectedValue(responseError(500))
+    const { provider } = await mountProvider()
+
+    await act(async () => {
+      await provider.logout()
+    })
+
+    expect(await sentAuthorization()).toBeNull()
   })
 })

@@ -146,14 +146,15 @@ API-client boundary instead of the network layer:
 `src/auth/providers/ory.ts` owns the Ory session lifecycle. It exchanges
 credentials through Kratos native flows, stores only the opaque Ory token in
 SecureStore, and restores or revalidates it with `toSession` and
-`X-Session-Token`. `src/api/client.ts` sends a Bearer form of that opaque token
-only to the validated HTTPS API gateway. It never parses the token. A gateway
+`X-Session-Token`. `src/api/client.ts` sends a Bearer form of that opaque token, only while the
+provider holds a validated session, and only to the validated HTTPS API
+gateway. It never parses the token. A gateway
 `401` asks the provider to revalidate once through Kratos, coalesces concurrent
 checks and never replays the application request. A `403` does not end a
 session. Ory calls use `expo/fetch` with cookies omitted and redirects rejected.
 
-The provider registers the API revalidation callback without an API-to-provider
-import. Session generations and serialized SecureStore writes prevent a stale
+The provider registers its active token and revalidation callback without an
+API-to-provider import. Session generations and serialized SecureStore writes prevent a stale
 restore, login, revalidation or logout from replacing or deleting a newer
 session. Logout attempts remote revocation and local cleanup, then publishes a
 sanitized outcome through provider state. Warnings remain in memory until the

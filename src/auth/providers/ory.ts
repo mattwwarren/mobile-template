@@ -1,11 +1,6 @@
 import type { FrontendApi, Session } from '@ory/client-fetch'
 
-import {
-  clearAuthToken,
-  getAuthToken,
-  registerOrySessionRevalidator,
-  setAuthToken,
-} from '@/api/client'
+import { clearAuthToken, getAuthToken, registerOrySession, setAuthToken } from '@/api/client'
 import { createOrySdkFetch, NativeTransportError } from '@/api/nativeTransport'
 import type { AuthProviderImplementation, AuthState, AuthUser } from '../types'
 import { createExternalAuthStore } from './createExternalStore'
@@ -469,12 +464,15 @@ async function logout(): Promise<void> {
 }
 
 let initialized = false
-let unregisterRevalidator: (() => void) | null = null
+let unregisterSession: (() => void) | null = null
 
 function ensureInitialized(): void {
   if (initialized) return
   initialized = true
-  unregisterRevalidator = registerOrySessionRevalidator(revalidateSession)
+  unregisterSession = registerOrySession({
+    activeToken: () => (store.getSnapshot().user ? activeSessionToken : null),
+    revalidate: revalidateSession,
+  })
   void checkSession()
 }
 
@@ -498,8 +496,8 @@ export function createOryProvider(): AuthProviderImplementation {
 export function resetOryAuth(): void {
   sessionGeneration += 1
   activeSessionToken = null
-  unregisterRevalidator?.()
-  unregisterRevalidator = null
+  unregisterSession?.()
+  unregisterSession = null
   store.reset()
   initialized = false
 }

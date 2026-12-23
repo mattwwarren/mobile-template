@@ -12,7 +12,7 @@ import {
   clearMockAuthToken,
   fetchApi,
   getApiAuthToken,
-  registerOrySessionRevalidator,
+  registerOrySession,
   setMockAuthToken,
 } from '@/api/client'
 import { createOrySdkFetch } from '@/api/nativeTransport'
@@ -39,7 +39,15 @@ const errorResponse = (status: number, statusText: string) => ({
   json: jest.fn().mockRejectedValue(new Error('private response body')),
 })
 
-let unregisterRevalidator: (() => void) | null = null
+let unregisterSession: (() => void) | null = null
+
+function registerSession(
+  token: string | null = 'opaque-session-token',
+  revalidate: (token: string) => Promise<void> = jest.fn().mockResolvedValue(undefined)
+): void {
+  unregisterSession?.()
+  unregisterSession = registerOrySession({ activeToken: () => token, revalidate })
+}
 
 beforeEach(() => {
   jest.clearAllMocks()
@@ -53,8 +61,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  unregisterRevalidator?.()
-  unregisterRevalidator = null
+  unregisterSession?.()
+  unregisterSession = null
 })
 
 describe('fetchApi', () => {
@@ -133,6 +141,7 @@ describe('fetchApi', () => {
       process.env.EXPO_PUBLIC_AUTH_PROVIDER = 'ory'
       process.env.EXPO_PUBLIC_API_URL = 'https://gateway.example.test/prefix'
       SecureStore.getItemAsync.mockResolvedValue('opaque-session-token')
+      registerSession()
     })
 
     it('sends one bearer token to the validated gateway base and blocks cookies/redirects', async () => {
@@ -172,6 +181,19 @@ describe('fetchApi', () => {
         'The request was blocked for your security.'
       )
       expect(mockNativeFetch).not.toHaveBeenCalled()
+    })
+
+    it('sends no Authorization header without an active session, even with a stored token', async () => {
+      registerSession(null)
+      await fetchApi('/items')
+      unregisterSession?.()
+      await fetchApi('/items')
+
+      for (const [, init] of mockNativeFetch.mock.calls as [string, RequestInit][]) {
+        expect(new Headers(init.headers).has('authorization')).toBe(false)
+      }
+      expect(mockNativeFetch).toHaveBeenCalledTimes(2)
+      expect(SecureStore.getItemAsync).not.toHaveBeenCalled()
     })
 
     it('accepts Header tuples and rejects credentials case-insensitively', async () => {
@@ -222,7 +244,7 @@ describe('fetchApi', () => {
 
     it('revalidates once after a credentialed 401 and never replays the operation', async () => {
       const revalidate = jest.fn().mockResolvedValue(undefined)
-      unregisterRevalidator = registerOrySessionRevalidator(revalidate)
+      registerSession('opaque-session-token', revalidate)
       mockNativeFetch.mockResolvedValue(errorResponse(401, 'Unauthorized'))
 
       await expect(fetchApi('/protected')).rejects.toMatchObject({ status: 401 })
@@ -234,12 +256,12 @@ describe('fetchApi', () => {
 
     it('does not revalidate a service 403 or a request without a token', async () => {
       const revalidate = jest.fn().mockResolvedValue(undefined)
-      unregisterRevalidator = registerOrySessionRevalidator(revalidate)
+      registerSession('opaque-session-token', revalidate)
       mockNativeFetch.mockResolvedValue(errorResponse(403, 'Forbidden'))
       await expect(fetchApi('/denied')).rejects.toMatchObject({ status: 403 })
       expect(revalidate).not.toHaveBeenCalled()
 
-      SecureStore.getItemAsync.mockResolvedValue(null)
+      registerSession(null, revalidate)
       mockNativeFetch.mockResolvedValue(errorResponse(401, 'Unauthorized'))
       await expect(fetchApi('/public')).rejects.toMatchObject({ status: 401 })
       expect(revalidate).not.toHaveBeenCalled()
@@ -257,7 +279,7 @@ describe('fetchApi', () => {
           finishRevalidation = resolve
         })
       })
-      unregisterRevalidator = registerOrySessionRevalidator(revalidate)
+      registerSession('opaque-session-token', revalidate)
       mockNativeFetch.mockResolvedValue(errorResponse(401, 'Unauthorized'))
 
       const first = fetchApi('/first').catch((error: unknown) => error)
