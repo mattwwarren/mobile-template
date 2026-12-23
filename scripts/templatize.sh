@@ -83,6 +83,7 @@ EXCLUDE_PATTERNS=(
     "scripts/test-ory-session.mjs"
     "tests/native/ory-session.tsx"
     "tests/app/ory-session-gate.test.tsx"
+    "tests/policy/ory-gate-script.test.ts"
     # Phase completion files
     "phase-*-complete.md"
 )

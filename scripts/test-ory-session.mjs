@@ -97,7 +97,6 @@ function safeBuildEnvironment(input) {
     'TMPDIR',
     'TMP',
     'TEMP',
-    'CI',
     'EXPO_NO_TELEMETRY',
   ]
   const environment = {}
@@ -105,6 +104,8 @@ function safeBuildEnvironment(input) {
     if (process.env[key]) environment[key] = process.env[key]
   }
   Object.assign(environment, {
+    // The Expo CLI takes non-interactive mode from CI, not from a flag.
+    CI: '1',
     EXPO_NO_TELEMETRY: '1',
     EXPO_PUBLIC_AUTH_PROVIDER: 'ory',
     EXPO_PUBLIC_USE_MOCKS: 'false',
@@ -240,7 +241,7 @@ function main() {
 
     const prebuild = run(
       join(project, 'node_modules/.bin/expo'),
-      ['prebuild', '--platform', 'android', '--no-install', '--non-interactive'],
+      ['prebuild', '--platform', 'android', '--no-install'],
       project,
       environment,
       180_000,
