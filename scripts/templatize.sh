@@ -150,7 +150,6 @@ if [[ -f "${OUTPUT_DIR}/.env.example" ]]; then
     sed -i "s|EXPO_PUBLIC_API_URL=http://localhost:8000|EXPO_PUBLIC_API_URL={{ api_url }}|g" "${OUTPUT_DIR}/.env.example"
     sed -i "s|EXPO_PUBLIC_USE_MOCKS=true|EXPO_PUBLIC_USE_MOCKS={{ 'true' if use_mocks else 'false' }}|g" "${OUTPUT_DIR}/.env.example"
     sed -i "s|EXPO_PUBLIC_AUTH_PROVIDER=mock|EXPO_PUBLIC_AUTH_PROVIDER={{ 'ory' if auth_enabled and auth_provider == 'ory' else 'mock' }}|g" "${OUTPUT_DIR}/.env.example"
-    sed -i "s|EXPO_PUBLIC_ORY_SDK_URL=|EXPO_PUBLIC_ORY_SDK_URL={{ 'https://ory.example.test' if auth_enabled and auth_provider == 'ory' else '' }}|g" "${OUTPUT_DIR}/.env.example"
     mv "${OUTPUT_DIR}/.env.example" "${OUTPUT_DIR}/.env.example.jinja"
     echo "  Templated: .env.example -> .env.example.jinja"
 fi

@@ -216,7 +216,6 @@ jobs:
           AUTH_PROVIDER: ${{ matrix.config.auth_provider }}
           USE_MOCKS: ${{ matrix.config.use_mocks }}
           API_URL: ${{ matrix.config.api_url }}
-          ORY_SDK_URL: ${{ matrix.config.ory_sdk_url }}
           EAS_ENABLED: ${{ matrix.config.eas_enabled }}
         run: |
           python - <<'PY'
@@ -272,7 +271,7 @@ jobs:
               "EXPO_PUBLIC_API_URL": os.environ["API_URL"],
               "EXPO_PUBLIC_USE_MOCKS": os.environ["USE_MOCKS"].lower(),
               "EXPO_PUBLIC_AUTH_PROVIDER": os.environ["AUTH_PROVIDER"],
-              "EXPO_PUBLIC_ORY_SDK_URL": os.environ["ORY_SDK_URL"],
+              "EXPO_PUBLIC_ORY_SDK_URL": "",
           }
           for key, value in expected_environment.items():
               if environment.get(key) != value:
@@ -366,7 +365,7 @@ jobs:
           grep -Fx 'EXPO_PUBLIC_AUTH_PROVIDER=${{ matrix.config.auth_provider }}' .env
           grep -Fx 'EXPO_PUBLIC_USE_MOCKS=${{ matrix.config.use_mocks }}' .env
           grep -Fx 'EXPO_PUBLIC_API_URL=${{ matrix.config.api_url }}' .env
-          grep -Fx 'EXPO_PUBLIC_ORY_SDK_URL=${{ matrix.config.ory_sdk_url }}' .env
+          grep -Fx 'EXPO_PUBLIC_ORY_SDK_URL=' .env
           test -s package-lock.json
           test -x node_modules/.bin/expo
           test -x node_modules/.bin/biome

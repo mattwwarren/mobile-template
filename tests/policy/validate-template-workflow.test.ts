@@ -214,9 +214,16 @@ describe('validate-template.yml workflow policy', () => {
       const answersStep = generatedStep('Verify generated Copier answers')
       expect(answersStep).toContain('AUTH_PROVIDER: ${{ matrix.config.auth_provider }}')
       expect(answersStep).toContain('USE_MOCKS: ${{ matrix.config.use_mocks }}')
-      expect(answersStep).toContain('ORY_SDK_URL: ${{ matrix.config.ory_sdk_url }}')
       expect(answersStep).toContain('EXPO_PUBLIC_AUTH_PROVIDER')
-      expect(answersStep).toContain('EXPO_PUBLIC_ORY_SDK_URL')
+      // Generated projects get no placeholder URL, so the provider's
+      // "environment variable is required" error stays visible.
+      expect(answersStep).toContain('"EXPO_PUBLIC_ORY_SDK_URL": "",')
+      expect(generatedStep('Verify generated project isolation')).toContain(
+        "grep -Fx 'EXPO_PUBLIC_ORY_SDK_URL=' .env"
+      )
+      expect(readFileSync(join(projectRoot, 'scripts/templatize.sh'), 'utf-8')).not.toContain(
+        'EXPO_PUBLIC_ORY_SDK_URL'
+      )
 
       const iosBundleStep = validationStep('Export production iOS bundle')
       const androidBuildStep = validationStep('Build Android release APK')
