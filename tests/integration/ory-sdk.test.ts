@@ -3,9 +3,17 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Configuration, FrontendApi, ResponseError } from '@ory/client-fetch'
 import { createOrySdkFetch } from '@/api/nativeTransport'
+import { createOryProvider, resetOryAuth } from '@/auth/providers/ory'
 
 const mockNativeFetch = jest.fn()
 jest.mock('expo/fetch', () => ({ fetch: (...args: unknown[]) => mockNativeFetch(...args) }))
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(async () => null),
+  setItemAsync: jest.fn(async () => undefined),
+  deleteItemAsync: jest.fn(async () => undefined),
+}))
+
+const SecureStore = jest.requireMock('expo-secure-store') as { setItemAsync: jest.Mock }
 
 interface Capture {
   status: number
@@ -109,7 +117,7 @@ describe('@ory/client-fetch v1.22.66 against observed Kratos v26.2.0 responses',
 
     const flow = await api.createNativeLoginFlow()
     expect(typeof flow.id).toBe('string')
-    await api.updateLoginFlow({
+    const login = await api.updateLoginFlow({
       flow: flow.id,
       updateLoginFlowBody: {
         method: 'password',
@@ -117,6 +125,12 @@ describe('@ory/client-fetch v1.22.66 against observed Kratos v26.2.0 responses',
         password: 'credential-canary',
       },
     })
+    const recorded = loginCapture.body as {
+      session_token: string
+      session: { identity: { id: string } }
+    }
+    expect(login.session_token).toBe(recorded.session_token)
+    expect(login.session.identity?.id).toBe(recorded.session.identity.id)
     const session = await api.toSession({ xSessionToken: 'ory_st_fixture' })
     expect(session.active).toBe(true)
     expect(typeof session.identity?.id).toBe('string')
@@ -189,6 +203,95 @@ describe('@ory/client-fetch v1.22.66 against observed Kratos v26.2.0 responses',
     expect(
       requests.every(([, init]) => init.credentials === 'omit' && init.redirect === 'error')
     ).toBe(true)
+  })
+
+  describe('login through the provider with the real SDK', () => {
+    type Body = { session_token?: string; session: { active?: boolean; identity?: unknown } }
+
+    const flowCapture = () =>
+      observed(
+        (capture) => capture.status === 200 && isRecord(capture.body) && isRecord(capture.body.ui)
+      )
+    const loginCapture = () =>
+      observed(
+        (capture) =>
+          capture.status === 200 &&
+          isRecord(capture.body) &&
+          typeof capture.body.session_token === 'string'
+      )
+
+    function login(submission: Response): Promise<void> {
+      mockNativeFetch
+        .mockResolvedValueOnce(responseFor(flowCapture()))
+        .mockResolvedValueOnce(submission)
+      return createOryProvider().login({
+        email: 'fixture-user@example.test',
+        password: 'credential-canary',
+      })
+    }
+
+    // The recorded success response with one thing taken away.
+    function variant(change: (body: Body) => void): Response {
+      const capture = loginCapture()
+      const body = structuredClone(capture.body) as Body
+      change(body)
+      return responseFor({ ...capture, body })
+    }
+
+    beforeEach(() => {
+      SecureStore.setItemAsync.mockClear()
+      process.env.EXPO_PUBLIC_ORY_SDK_URL = 'https://kratos.example.test/public'
+    })
+
+    afterEach(() => {
+      resetOryAuth()
+      delete process.env.EXPO_PUBLIC_ORY_SDK_URL
+    })
+
+    it('authenticates from the recorded response', async () => {
+      await login(responseFor(loginCapture()))
+
+      expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
+        'auth_token',
+        (loginCapture().body as Body).session_token
+      )
+    })
+
+    it.each<[string, () => Response]>([
+      [
+        'no session token',
+        () =>
+          variant((body) => {
+            delete body.session_token
+          }),
+      ],
+      [
+        'no identity',
+        () =>
+          variant((body) => {
+            delete body.session.identity
+          }),
+      ],
+      [
+        'an inactive session',
+        () =>
+          variant((body) => {
+            body.session.active = false
+          }),
+      ],
+      [
+        'a malformed body',
+        () =>
+          new Response('<html>', {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ],
+    ])('cannot authenticate from a response with %s', async (_name, response) => {
+      await expect(login(response())).rejects.toThrow('Unable to sign in. Please try again.')
+
+      expect(SecureStore.setItemAsync).not.toHaveBeenCalled()
+    })
   })
 
   it('fails closed when the host scenario harness is invoked without its gate inputs', () => {
