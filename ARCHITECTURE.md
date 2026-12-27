@@ -52,8 +52,9 @@ app/items/[id].tsx  item detail;  app/items/create.tsx  create form
 Auth gating is **redirect-at-entry**: `app/index.tsx` is the only guard.
 `(tabs)/_layout.tsx` does not re-check auth — there is no per-group guard
 layer the way the web template wraps routes in `<ProtectedRoute>`. Login
-`router.replace`s into `/(tabs)`; logout replaces back to `/`, which
-re-runs the entry redirect.
+`router.replace`s into `/(tabs)`; when the session ends, the root observer in
+`app/_layout.tsx` clears the stack and replaces to `/(auth)/login`. It cannot go
+through `/`, which `app/(tabs)/index.tsx` also claims.
 
 ## Layering (`src/`)
 

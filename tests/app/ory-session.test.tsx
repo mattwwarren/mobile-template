@@ -169,7 +169,7 @@ describe('Ory session feedback in app routes', () => {
     })
 
     await waitFor(() => {
-      expect(router.replace).toHaveBeenCalledWith('/')
+      expect(router.replace).toHaveBeenCalledWith('/(auth)/login')
       expect(queryClient.getQueryData(['private'])).toBeUndefined()
     })
     expect(router.replace).toHaveBeenCalledTimes(1)
@@ -193,7 +193,7 @@ describe('Ory session feedback in app routes', () => {
 
     await waitFor(() => expect(screen.getByText('ada@example.com')).toBeTruthy())
     await fireEvent.press(screen.getByText('Sign Out'))
-    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'))
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/(auth)/login'))
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith('auth_token')
 
     rerender(authSurface('login'))
@@ -229,7 +229,7 @@ describe('Ory session feedback in app routes', () => {
     const rendered = await render(authSurface('settings'))
     await waitFor(() => expect(screen.getByText('ada@example.com')).toBeTruthy())
     await fireEvent.press(screen.getByText('Sign Out'))
-    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'))
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/(auth)/login'))
     return rendered
   }
 
