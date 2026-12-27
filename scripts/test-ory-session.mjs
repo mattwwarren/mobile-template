@@ -257,8 +257,7 @@ function deviceSession(serial, app, environment, markerTimeoutMs) {
       step
     )
 
-  const relaunch = (step) =>
-    Boolean(adb(['shell', 'am', 'force-stop', app.packageName], step) && open('/', step))
+  const forceStop = (step) => Boolean(adb(['shell', 'am', 'force-stop', app.packageName], step))
 
   // Runs one step on the staged route and requires its marker for this run.
   const probe = (phase, runId) => {
@@ -288,7 +287,7 @@ function deviceSession(serial, app, environment, markerTimeoutMs) {
     }
   }
 
-  return { adb, open, relaunch, probe }
+  return { adb, open, forceStop, probe }
 }
 
 function runDriver(executable, input, project, action, stage) {
@@ -328,7 +327,7 @@ function runPhases(device, driver, results) {
   for (const [index, phase] of phases.entries()) {
     results[index] = 'fail'
     if (phase.action && !driver(phase.action, 'prepare')) return
-    if (phase.relaunch && !device.relaunch(`relaunch_${phase.name}`)) return
+    if (phase.relaunch && !device.forceStop(`relaunch_${phase.name}`)) return
     if (!device.probe(phase, `${runPrefix}-${index}`)) return
     if (!device.open('/', `return_${phase.name}`)) return
     if (phase.action && !driver(phase.action, 'verify')) return
