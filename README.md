@@ -221,7 +221,8 @@ successful login or provider reset clears them.
 `scripts/test-ory-session.mjs` is an external gate for a disposable generated
 Ory project and a dedicated Android emulator. It stages
 `tests/native/ory-session.tsx` only in that project, runs TypeScript, builds and
-installs a release app, then invokes the supplied fixture driver. The driver
+installs a release app, then invokes the supplied fixture driver. Native code is
+built only for the ABI the device reports. The driver
 owns test identities, masked credential entry, server controls, exact UI text
 checks and redacted gateway/`whoami` evidence. Neither harness file is copied
 into ordinary Copier output.

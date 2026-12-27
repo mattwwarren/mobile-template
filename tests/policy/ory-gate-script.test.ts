@@ -126,6 +126,10 @@ const opened = ${JSON.stringify(join(root, 'opened'))}
 const priorSession = ${JSON.stringify(join(root, 'prior-session'))}
 const replayPriorSession = ${JSON.stringify(join(root, 'replay-prior-session'))}
 if (args.includes('install')) ${noisy}
+if (args.includes('ro.product.cpu.abi')) {
+  const abiPath = ${JSON.stringify(join(root, 'device-abi'))}
+  process.stdout.write(fs.existsSync(abiPath) ? fs.readFileSync(abiPath, 'utf8') : 'x86_64\\n')
+}
 const link = args.find((arg) => arg.includes('ory-session-test?'))
 if (link) {
   if (link.includes('step=session') && !fs.existsSync(priorSession)) fs.writeFileSync(priorSession, link)
@@ -296,9 +300,33 @@ describe('Ory gate script', () => {
     expect(readFileSync(join(project, 'android/gradle-args'), 'utf8').split('\n')).toEqual([
       '--no-daemon',
       '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g',
+      '-PreactNativeArchitectures=x86_64',
       'assembleRelease',
       '',
     ])
+  })
+
+  it('builds native code only for the ABI the device reports', () => {
+    write(join(root, 'device-abi'), 'arm64-v8a\n')
+
+    expect(runGate().status).toBe(0)
+    expect(readFileSync(join(project, 'android/gradle-args'), 'utf8')).toContain(
+      '-PreactNativeArchitectures=arm64-v8a\n'
+    )
+  })
+
+  it.each([
+    ['no ABI', ''],
+    ['an unknown ABI', 'x86_64,arm64-v8a\n'],
+  ])('stops before the Android build when the device reports %s', (_name, abi) => {
+    write(join(root, 'device-abi'), abi)
+
+    const result = runGate()
+
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain('ORY_GATE_FAIL reason=step_failed step=device_abi')
+    expect(existsSync(join(project, 'android/gradle-args'))).toBe(false)
+    expect(calls('adb').map((call) => call.args[2])).not.toContain('install')
   })
 
   it('opens the staged route by deep link for every phase and removes it afterwards', () => {
