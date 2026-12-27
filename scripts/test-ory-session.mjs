@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const testEntrySource = join(sourceRoot, 'tests/native/ory-session.tsx')
 const stagedRoute = 'ory-session-test'
+const orySdkPin = '1.22.66'
 const stagedEntryName = `${stagedRoute}.tsx`
 // Each phase: the driver action that prepares it (if any), the step the staged
 // route runs and the only ORY_GATE_PHASE marker that passes it. Order matters:
@@ -196,9 +197,9 @@ function verifyProject(project) {
       return null
     }
     const manifest = JSON.parse(readFileSync(packagePath, 'utf8'))
-    if (manifest.dependencies?.['@ory/client-fetch'] !== '1.22.66') return null
+    if (manifest.dependencies?.['@ory/client-fetch'] !== orySdkPin) return null
     const installed = JSON.parse(readFileSync(installedPath, 'utf8'))
-    if (installed.version !== '1.22.66') return null
+    if (installed.version !== orySdkPin && installed.version !== `v${orySdkPin}`) return null
     const app = JSON.parse(readFileSync(join(resolvedProject, 'app.json'), 'utf8'))
     const scheme = app.expo?.scheme
     const packageName = app.expo?.android?.package

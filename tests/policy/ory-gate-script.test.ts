@@ -180,12 +180,66 @@ const phaseNames = [
   'logout_restore',
 ]
 
-function summary(result: string, outcome: (index: number) => string, commit: string): string {
+function summary(
+  result: string,
+  outcome: (index: number) => string,
+  commit: string,
+  sdkVersion = '1.22.66'
+): string {
   const outcomes = phaseNames.map((name, index) => `${name}:${outcome(index)}`).join(',')
-  return `ORY_GATE_SUMMARY result=${result} sdk=1.22.66 template=${commit} phases=${outcomes}\n`
+  return `ORY_GATE_SUMMARY result=${result} sdk=${sdkVersion} template=${commit} phases=${outcomes}\n`
+}
+
+function expectGeneratedProjectInvalid(): void {
+  const result = runGate()
+
+  expect(result.status).toBe(1)
+  expect(result.stdout).toBe('ORY_GATE_FAIL reason=generated_project_invalid\n')
+  expect(calls('npm')).toEqual([])
+  expect(calls('adb')).toEqual([])
+  expect(calls('driver')).toEqual([])
+  expect(existsSync(join(project, 'app/ory-session-test.tsx'))).toBe(false)
 }
 
 describe('Ory gate script', () => {
+  it.each([
+    '1.22.66',
+    'v1.22.66',
+  ])('accepts installed SDK version %s and preserves it in the summary', (version) => {
+    write(join(project, 'node_modules/@ory/client-fetch/package.json'), JSON.stringify({ version }))
+
+    const result = runGate()
+
+    expect(result.status).toBe(0)
+    expect(result.stdout).not.toContain('ORY_GATE_FAIL')
+    expect(result.stdout).toContain(summary('pass', () => 'pass', 'unknown', version))
+    expect(result.stdout.match(/ORY_GATE_PASS phase=\S+/g)).toHaveLength(14)
+  })
+
+  it.each([
+    ['a changed patch', '1.22.67'],
+    ['an extra prefix', 'vv1.22.66'],
+    ['a suffix', 'v1.22.66-beta'],
+    ['a non-string version', 12266],
+    ['a missing version', undefined],
+  ])('rejects %s in the installed manifest before running project commands', (_name, version) => {
+    write(join(project, 'node_modules/@ory/client-fetch/package.json'), JSON.stringify({ version }))
+
+    expectGeneratedProjectInvalid()
+  })
+
+  it.each([
+    ['a prefixed declaration', 'v1.22.66'],
+    ['a ranged declaration', '^1.22.66'],
+  ])('rejects %s before running project commands', (_name, version) => {
+    write(
+      join(project, 'package.json'),
+      JSON.stringify({ dependencies: { '@ory/client-fetch': version } })
+    )
+
+    expectGeneratedProjectInvalid()
+  })
+
   it('summarizes the SDK version, template commit and every phase result', () => {
     write(
       join(project, '.copier-answers.yml'),
