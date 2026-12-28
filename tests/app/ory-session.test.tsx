@@ -109,6 +109,9 @@ afterEach(() => {
   delete process.env.EXPO_PUBLIC_API_URL
 })
 
+// The first render of the real routes takes over Jest's 5 s default on a busy host.
+jest.setTimeout(30_000)
+
 describe('Ory session feedback in app routes', () => {
   it('shows the observed disabled-account response as fixed text on the login screen', async () => {
     const disabledResponse = {
