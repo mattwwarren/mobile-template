@@ -39,7 +39,9 @@ export function AuthSessionObserver() {
       queryClient.clear()
       // replace() swaps only the top route, so pushed screens would leave the tabs behind it.
       if (router.canDismiss()) router.dismissAll()
-      router.replace('/')
+      // Not `/`: the tabs' index shares that URL and wins from inside the tabs,
+      // which would leave the signed-out user on the dashboard.
+      router.replace('/(auth)/login')
     }
   }, [isAuthenticated])
 

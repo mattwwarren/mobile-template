@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url'
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const testEntrySource = join(sourceRoot, 'tests/native/ory-session.tsx')
 const stagedRoute = 'ory-session-test'
+const orySdkPin = '1.22.66'
+const androidAbis = ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64']
 const stagedEntryName = `${stagedRoute}.tsx`
 // Each phase: the driver action that prepares it (if any), the step the staged
 // route runs and the only ORY_GATE_PHASE marker that passes it. Order matters:
@@ -196,9 +198,9 @@ function verifyProject(project) {
       return null
     }
     const manifest = JSON.parse(readFileSync(packagePath, 'utf8'))
-    if (manifest.dependencies?.['@ory/client-fetch'] !== '1.22.66') return null
+    if (manifest.dependencies?.['@ory/client-fetch'] !== orySdkPin) return null
     const installed = JSON.parse(readFileSync(installedPath, 'utf8'))
-    if (installed.version !== '1.22.66') return null
+    if (installed.version !== orySdkPin && installed.version !== `v${orySdkPin}`) return null
     const app = JSON.parse(readFileSync(join(resolvedProject, 'app.json'), 'utf8'))
     const scheme = app.expo?.scheme
     const packageName = app.expo?.android?.package
@@ -256,8 +258,7 @@ function deviceSession(serial, app, environment, markerTimeoutMs) {
       step
     )
 
-  const relaunch = (step) =>
-    Boolean(adb(['shell', 'am', 'force-stop', app.packageName], step) && open('/', step))
+  const forceStop = (step) => Boolean(adb(['shell', 'am', 'force-stop', app.packageName], step))
 
   // Runs one step on the staged route and requires its marker for this run.
   const probe = (phase, runId) => {
@@ -287,7 +288,17 @@ function deviceSession(serial, app, environment, markerTimeoutMs) {
     }
   }
 
-  return { adb, open, relaunch, probe }
+  // The APK only has to run on this device, and each extra ABI is a full native build.
+  const abi = () => {
+    const reported = adb(['shell', 'getprop', 'ro.product.cpu.abi'], 'device_abi')
+    if (!reported) return null
+    const value = reported.stdout.trim()
+    if (androidAbis.includes(value)) return value
+    printFailure('step_failed', 'device_abi')
+    return null
+  }
+
+  return { adb, abi, open, forceStop, probe }
 }
 
 function runDriver(executable, input, project, action, stage) {
@@ -327,7 +338,7 @@ function runPhases(device, driver, results) {
   for (const [index, phase] of phases.entries()) {
     results[index] = 'fail'
     if (phase.action && !driver(phase.action, 'prepare')) return
-    if (phase.relaunch && !device.relaunch(`relaunch_${phase.name}`)) return
+    if (phase.relaunch && !device.forceStop(`relaunch_${phase.name}`)) return
     if (!device.probe(phase, `${runPrefix}-${index}`)) return
     if (!device.open('/', `return_${phase.name}`)) return
     if (phase.action && !driver(phase.action, 'verify')) return
@@ -405,12 +416,18 @@ function main() {
     )
     if (!prebuild) return
 
+    const device = deviceSession(input.ORY_GATE_DEVICE_SERIAL, app, environment, markerTimeoutMs)
+    if (!device.adb(['get-state'], 'device_ready')) return
+    const abi = device.abi()
+    if (!abi) return
+
     const assemble = build(
       'bash',
       [
         './gradlew',
         '--no-daemon',
         '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g',
+        `-PreactNativeArchitectures=${abi}`,
         'assembleRelease',
       ],
       join(project, 'android'),
@@ -424,8 +441,6 @@ function main() {
       printFailure('step_failed', 'apk_missing')
       return
     }
-    const device = deviceSession(input.ORY_GATE_DEVICE_SERIAL, app, environment, markerTimeoutMs)
-    if (!device.adb(['get-state'], 'device_ready')) return
     if (!device.adb(['install', '-r', apk], 'device_install', 120_000, 'ignore')) return
     if (!device.open('/', 'launch')) return
 

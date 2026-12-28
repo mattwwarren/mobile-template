@@ -136,13 +136,26 @@ describe('Ory native gate entry', () => {
 
   it('reports a restore blocked by an outage with the token retained', async () => {
     SecureStore.getItemAsync.mockResolvedValue('ory_st_redacted')
-    mockOry.toSession.mockRejectedValue(
-      Object.assign(new Error('network canary'), { name: 'FetchError' })
+    let rejectRestore: ((error: Error) => void) | undefined
+    mockOry.toSession.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRestore = reject
+        })
     )
 
     const log = await openStep('restore_blocked')
+    await waitFor(() => expect(mockOry.toSession).toHaveBeenCalledTimes(1))
+    expect(log).not.toHaveBeenCalled()
+
+    const reject = rejectRestore
+    if (!reject) throw new Error('cold restore did not start')
+    await act(async () => {
+      reject(Object.assign(new Error('network canary'), { name: 'FetchError' }))
+    })
 
     await expectMarker(log, 'restore_blocked')
+    expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled()
   })
 
   it('reports a mismatch when the disabled step finds no disabled message', async () => {

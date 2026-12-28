@@ -123,11 +123,27 @@ ${noisy}`
     'adb',
     `const fixture = JSON.parse(fs.readFileSync(${JSON.stringify(fixturePath)}, 'utf8'))
 const opened = ${JSON.stringify(join(root, 'opened'))}
+const priorSession = ${JSON.stringify(join(root, 'prior-session'))}
+const replayPriorSession = ${JSON.stringify(join(root, 'replay-prior-session'))}
 if (args.includes('install')) ${noisy}
+if (args.includes('ro.product.cpu.abi')) {
+  const abiPath = ${JSON.stringify(join(root, 'device-abi'))}
+  process.stdout.write(fs.existsSync(abiPath) ? fs.readFileSync(abiPath, 'utf8') : 'x86_64\\n')
+}
 const link = args.find((arg) => arg.includes('ory-session-test?'))
-if (link) fs.writeFileSync(opened, link)
+if (link) {
+  if (link.includes('step=session') && !fs.existsSync(priorSession)) fs.writeFileSync(priorSession, link)
+  fs.writeFileSync(opened, link)
+}
 if (args.includes('logcat') && args.includes('-d') && fs.existsSync(opened)) {
-  const [, step, run] = fs.readFileSync(opened, 'utf8').match(/step=([a-z_]+)&run=([a-z0-9-]+)/)
+  const current = fs.readFileSync(opened, 'utf8')
+  // The script hands adb a filtered environment, so the switch is a file.
+  const staleRestore = fs.existsSync(replayPriorSession) &&
+    /step=session&run=[a-z0-9-]+-2/.test(current)
+  const source = staleRestore && fs.existsSync(priorSession)
+    ? fs.readFileSync(priorSession, 'utf8')
+    : current
+  const [, step, run] = source.match(/step=([a-z_]+)&run=([a-z0-9-]+)/)
   const marker = step in fixture ? fixture[step] : ${JSON.stringify(markers)}[step]
   if (marker) process.stdout.write('I ReactNativeJS: ORY_GATE_PHASE:' + marker + ' run=' + run + '\\n')
 }`
@@ -180,12 +196,66 @@ const phaseNames = [
   'logout_restore',
 ]
 
-function summary(result: string, outcome: (index: number) => string, commit: string): string {
+function summary(
+  result: string,
+  outcome: (index: number) => string,
+  commit: string,
+  sdkVersion = '1.22.66'
+): string {
   const outcomes = phaseNames.map((name, index) => `${name}:${outcome(index)}`).join(',')
-  return `ORY_GATE_SUMMARY result=${result} sdk=1.22.66 template=${commit} phases=${outcomes}\n`
+  return `ORY_GATE_SUMMARY result=${result} sdk=${sdkVersion} template=${commit} phases=${outcomes}\n`
+}
+
+function expectGeneratedProjectInvalid(): void {
+  const result = runGate()
+
+  expect(result.status).toBe(1)
+  expect(result.stdout).toBe('ORY_GATE_FAIL reason=generated_project_invalid\n')
+  expect(calls('npm')).toEqual([])
+  expect(calls('adb')).toEqual([])
+  expect(calls('driver')).toEqual([])
+  expect(existsSync(join(project, 'app/ory-session-test.tsx'))).toBe(false)
 }
 
 describe('Ory gate script', () => {
+  it.each([
+    '1.22.66',
+    'v1.22.66',
+  ])('accepts installed SDK version %s and preserves it in the summary', (version) => {
+    write(join(project, 'node_modules/@ory/client-fetch/package.json'), JSON.stringify({ version }))
+
+    const result = runGate()
+
+    expect(result.status).toBe(0)
+    expect(result.stdout).not.toContain('ORY_GATE_FAIL')
+    expect(result.stdout).toContain(summary('pass', () => 'pass', 'unknown', version))
+    expect(result.stdout.match(/ORY_GATE_PASS phase=\S+/g)).toHaveLength(14)
+  })
+
+  it.each([
+    ['a changed patch', '1.22.67'],
+    ['an extra prefix', 'vv1.22.66'],
+    ['a suffix', 'v1.22.66-beta'],
+    ['a non-string version', 12266],
+    ['a missing version', undefined],
+  ])('rejects %s in the installed manifest before running project commands', (_name, version) => {
+    write(join(project, 'node_modules/@ory/client-fetch/package.json'), JSON.stringify({ version }))
+
+    expectGeneratedProjectInvalid()
+  })
+
+  it.each([
+    ['a prefixed declaration', 'v1.22.66'],
+    ['a ranged declaration', '^1.22.66'],
+  ])('rejects %s before running project commands', (_name, version) => {
+    write(
+      join(project, 'package.json'),
+      JSON.stringify({ dependencies: { '@ory/client-fetch': version } })
+    )
+
+    expectGeneratedProjectInvalid()
+  })
+
   it('summarizes the SDK version, template commit and every phase result', () => {
     write(
       join(project, '.copier-answers.yml'),
@@ -230,9 +300,33 @@ describe('Ory gate script', () => {
     expect(readFileSync(join(project, 'android/gradle-args'), 'utf8').split('\n')).toEqual([
       '--no-daemon',
       '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g',
+      '-PreactNativeArchitectures=x86_64',
       'assembleRelease',
       '',
     ])
+  })
+
+  it('builds native code only for the ABI the device reports', () => {
+    write(join(root, 'device-abi'), 'arm64-v8a\n')
+
+    expect(runGate().status).toBe(0)
+    expect(readFileSync(join(project, 'android/gradle-args'), 'utf8')).toContain(
+      '-PreactNativeArchitectures=arm64-v8a\n'
+    )
+  })
+
+  it.each([
+    ['no ABI', ''],
+    ['an unknown ABI', 'x86_64,arm64-v8a\n'],
+  ])('stops before the Android build when the device reports %s', (_name, abi) => {
+    write(join(root, 'device-abi'), abi)
+
+    const result = runGate()
+
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain('ORY_GATE_FAIL reason=step_failed step=device_abi')
+    expect(existsSync(join(project, 'android/gradle-args'))).toBe(false)
+    expect(calls('adb').map((call) => call.args[2])).not.toContain('install')
   })
 
   it('opens the staged route by deep link for every phase and removes it afterwards', () => {
@@ -262,19 +356,103 @@ describe('Ory gate script', () => {
     expect(existsSync(join(project, 'app/ory-session-test.tsx'))).toBe(false)
   })
 
-  it('force-stops and relaunches for restore phases', () => {
+  it('force-stops, clears logs, and launches each restore URL in one VIEW intent', () => {
     runGate()
 
-    const stops = calls('adb').filter((call) => call.args.includes('force-stop'))
-    expect(stops).toHaveLength(6)
-    expect(stops[0]?.args).toEqual([
-      '-s',
-      'emulator-5556',
-      'shell',
-      'am',
-      'force-stop',
-      'com.example.oryapp',
+    const adbCalls = calls('adb')
+    const isView = (call: Call) => call.args.includes('android.intent.action.VIEW')
+    const viewCalls = adbCalls.filter(isView)
+    const phaseLinks = viewCalls
+      .map((call) => call.args.find((arg) => arg.includes('ory-session-test?')))
+      .filter((link): link is string => link !== undefined)
+    const phaseRunIds = phaseLinks.map((link) => link.match(/run=([a-z0-9-]+)/)?.[1])
+
+    expect(phaseLinks).toHaveLength(14)
+    expect(phaseRunIds).not.toContain(undefined)
+    expect(new Set(phaseRunIds).size).toBe(14)
+    expect(viewCalls[0]?.args[9]).toBe("'ory-app:///'")
+    expect(viewCalls.filter((call) => call.args[9] === "'ory-app:///'")).toHaveLength(15)
+
+    const stopIndexes = adbCalls.flatMap((call, index) =>
+      call.args.includes('force-stop') ? [index] : []
+    )
+    expect(stopIndexes).toHaveLength(6)
+
+    const restoreSteps = [
+      'session',
+      'restore_blocked',
+      'session',
+      'signed_out',
+      'signed_out',
+      'signed_out',
+    ]
+    const restoreRunIds: string[] = []
+    for (const [index, step] of restoreSteps.entries()) {
+      const sequence = adbCalls.slice(stopIndexes[index], stopIndexes[index] + 5)
+      expect(sequence).toHaveLength(5)
+      expect(sequence.map((call) => call?.args[2])).toEqual([
+        'shell',
+        'logcat',
+        'shell',
+        'logcat',
+        'shell',
+      ])
+      expect(sequence.map((call) => call?.args.slice(0, 2))).toEqual(
+        Array(5).fill(['-s', 'emulator-5556'])
+      )
+      expect(sequence[0]?.args[4]).toBe('force-stop')
+      expect(sequence[0]?.args[5]).toBe('com.example.oryapp')
+      expect(sequence[1]?.args.slice(2)).toEqual(['logcat', '-c'])
+      const phaseLink = sequence[2]?.args[9] ?? ''
+      const runId = phaseLink.match(/run=([a-z0-9-]+)/)?.[1] ?? ''
+      expect(phaseLink).toBe(`'ory-app:///ory-session-test?step=${step}&run=${runId}'`)
+      restoreRunIds.push(runId)
+      expect(sequence[2]?.args.slice(4, 9)).toEqual([
+        'start',
+        '-W',
+        '-a',
+        'android.intent.action.VIEW',
+        '-d',
+      ])
+      expect(sequence[2]?.args[7]).toBe('android.intent.action.VIEW')
+      expect(sequence[2]?.args[10]).toBe('com.example.oryapp')
+      expect(sequence[3]?.args.slice(2)).toEqual([
+        'logcat',
+        '-d',
+        '-e',
+        'ORY_GATE_PHASE',
+        '-s',
+        'ReactNativeJS:I',
+      ])
+      expect(sequence[4]?.args.slice(4, 9)).toEqual([
+        'start',
+        '-W',
+        '-a',
+        'android.intent.action.VIEW',
+        '-d',
+      ])
+      expect(sequence[4]?.args[7]).toBe('android.intent.action.VIEW')
+      expect(sequence[4]?.args[9]).toBe("'ory-app:///'")
+      expect(sequence[4]?.args[10]).toBe('com.example.oryapp')
+    }
+    expect(new Set(restoreRunIds).size).toBe(6)
+  })
+
+  it('times out when invited_restore sees only the previous session marker', () => {
+    write(join(root, 'replay-prior-session'), '')
+
+    const result = runGate({ ORY_GATE_MARKER_TIMEOUT_MS: '100' })
+
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain('ORY_GATE_FAIL reason=timeout step=marker_invited_restore')
+    expect(result.stdout.match(/ORY_GATE_PASS phase=\S+/g)).toEqual([
+      'ORY_GATE_PASS phase=disabled',
+      'ORY_GATE_PASS phase=invited',
     ])
+    expect(result.stdout).toContain(
+      summary('fail', (index) => (index < 2 ? 'pass' : index === 2 ? 'fail' : 'not_run'), 'unknown')
+    )
+    expect(existsSync(join(project, 'app/ory-session-test.tsx'))).toBe(false)
   })
 
   it.each([

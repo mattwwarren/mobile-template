@@ -109,6 +109,9 @@ afterEach(() => {
   delete process.env.EXPO_PUBLIC_API_URL
 })
 
+// The first render of the real routes takes over Jest's 5 s default on a busy host.
+jest.setTimeout(30_000)
+
 describe('Ory session feedback in app routes', () => {
   it('shows the observed disabled-account response as fixed text on the login screen', async () => {
     const disabledResponse = {
@@ -169,7 +172,7 @@ describe('Ory session feedback in app routes', () => {
     })
 
     await waitFor(() => {
-      expect(router.replace).toHaveBeenCalledWith('/')
+      expect(router.replace).toHaveBeenCalledWith('/(auth)/login')
       expect(queryClient.getQueryData(['private'])).toBeUndefined()
     })
     expect(router.replace).toHaveBeenCalledTimes(1)
@@ -193,7 +196,7 @@ describe('Ory session feedback in app routes', () => {
 
     await waitFor(() => expect(screen.getByText('ada@example.com')).toBeTruthy())
     await fireEvent.press(screen.getByText('Sign Out'))
-    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'))
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/(auth)/login'))
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith('auth_token')
 
     rerender(authSurface('login'))
@@ -229,7 +232,7 @@ describe('Ory session feedback in app routes', () => {
     const rendered = await render(authSurface('settings'))
     await waitFor(() => expect(screen.getByText('ada@example.com')).toBeTruthy())
     await fireEvent.press(screen.getByText('Sign Out'))
-    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'))
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/(auth)/login'))
     return rendered
   }
 

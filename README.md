@@ -221,7 +221,8 @@ successful login or provider reset clears them.
 `scripts/test-ory-session.mjs` is an external gate for a disposable generated
 Ory project and a dedicated Android emulator. It stages
 `tests/native/ory-session.tsx` only in that project, runs TypeScript, builds and
-installs a release app, then invokes the supplied fixture driver. The driver
+installs a release app, then invokes the supplied fixture driver. Native code is
+built only for the ABI the device reports. The driver
 owns test identities, masked credential entry, server controls, exact UI text
 checks and redacted gateway/`whoami` evidence. Neither harness file is copied
 into ordinary Copier output.
@@ -247,8 +248,13 @@ The staged route is `app/ory-session-test.tsx`. The host opens it with
 `app.json`. The route writes one `ORY_GATE_PHASE:<phase> run=<id>` line to
 logcat (tag `ReactNativeJS`). A phase passes only when its own marker appears:
 
-Phases run in this order. "Relaunch" force-stops the app and opens it again
-first; a phase without a driver action makes no driver call.
+The generated `package.json` declaration must be exactly `1.22.66`; the
+installed SDK manifest may report `1.22.66` or the published spelling
+`v1.22.66`, which the summary preserves. Phases run in this order. For a
+relaunch, the host force-stops the app, clears logcat, and starts the phase URL
+in one VIEW intent. It returns to `/` after that run's marker appears. Warm
+phases open the staged route directly; a phase without a driver action makes no
+driver call.
 
 - `disabled`: action `disabled`, step `disabled`, marker `disabled_rejected`
 - `invited`: action `invited`, step `session`, marker `authorized_after_denial`

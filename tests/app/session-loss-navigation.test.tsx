@@ -1,5 +1,7 @@
 // Runs the root session observer against a real Expo Router navigator, so the
 // stack a signed-out user can go Back through is the one actually asserted.
+// The tabs keep their real `index` route: it shares the `/` URL with the entry
+// gate, which is what decides where a signed-out redirect lands.
 const mockSession = { authenticated: true, listeners: new Set<() => void>() }
 
 jest.mock('@/auth', () => {
@@ -14,6 +16,11 @@ jest.mock('@/auth', () => {
         },
         () => mockSession.authenticated
       ),
+      user: null,
+      logout: async () => {
+        mockSession.authenticated = false
+        for (const listener of mockSession.listeners) listener()
+      },
     }),
   }
 })
@@ -22,11 +29,12 @@ jest.mock('@/realtime', () => ({
 }))
 
 import { router, Stack } from 'expo-router'
-import { renderRouter } from 'expo-router/testing-library'
+import { fireEvent, renderRouter, screen } from 'expo-router/testing-library'
 import { act } from 'react'
 import { Text } from 'react-native'
 
 import { AuthSessionObserver } from '../../app/_layout'
+import SettingsScreen from '../../app/(tabs)/settings'
 
 function Layout() {
   return (
@@ -38,36 +46,58 @@ function Layout() {
 }
 
 const Screen = () => <Text>screen</Text>
+const Login = () => <Text>login screen</Text>
+const Dashboard = () => <Text>dashboard screen</Text>
+
+const routes = {
+  _layout: Layout,
+  index: Screen,
+  '(auth)/login': Login,
+  '(tabs)/_layout': () => <Stack />,
+  '(tabs)/index': Dashboard,
+  '(tabs)/settings': SettingsScreen,
+  'items/[id]': Screen,
+  'items/create': Screen,
+}
+
+function expectSignedOutOnLogin(app: { getPathname(): string }): void {
+  expect(app.getPathname()).toBe('/login')
+  expect(screen.getByText('login screen')).toBeTruthy()
+  expect(screen.queryByText('dashboard screen')).toBeNull()
+  expect(router.canGoBack()).toBe(false)
+}
 
 beforeEach(() => {
   mockSession.authenticated = true
 })
 
 it.each([
+  '/settings',
   '/items/1',
   '/items/create',
-])('leaves nothing to go Back to when the session ends on %s', async (route) => {
+])('lands on login with nothing to go Back to when the session ends on %s', async (route) => {
   // The pathname getters sit on the returned promise, not on what it resolves to.
-  const app = renderRouter(
-    {
-      _layout: Layout,
-      index: Screen,
-      '(tabs)/home': Screen,
-      'items/[id]': Screen,
-      'items/create': Screen,
-    },
-    { initialUrl: '/home' }
-  )
+  const app = renderRouter(routes, { initialUrl: '/' })
   await app
   await act(async () => router.push(route))
   expect(app.getPathname()).toBe(route)
-  expect(router.canGoBack()).toBe(true)
 
   await act(async () => {
     mockSession.authenticated = false
     for (const listener of mockSession.listeners) listener()
   })
 
-  expect(app.getPathname()).toBe('/')
-  expect(router.canGoBack()).toBe(false)
+  expectSignedOutOnLogin(app)
+})
+
+// Settings also redirects for itself with the default mock provider.
+it('lands on login after Sign Out from Settings', async () => {
+  const app = renderRouter(routes, { initialUrl: '/settings' })
+  await app
+
+  await act(async () => {
+    fireEvent.press(screen.getByText('Sign Out'))
+  })
+
+  expectSignedOutOnLogin(app)
 })
