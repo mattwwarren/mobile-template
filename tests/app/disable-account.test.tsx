@@ -211,6 +211,10 @@ describe('Disable my account in Settings', () => {
     expect(screen.getByText('true')).toBeTruthy()
 
     const buttons = await openDisableConfirmation()
+    expect(buttons).toEqual([
+      expect.objectContaining({ text: 'Cancel', style: 'cancel' }),
+      expect.objectContaining({ text: 'Disable', style: 'destructive' }),
+    ])
     const cancel = buttons.find((button) => button.text === 'Cancel')
     await act(async () => cancel?.onPress?.())
 
