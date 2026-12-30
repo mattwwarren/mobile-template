@@ -505,6 +505,7 @@ describe('Ory session feedback in app routes', () => {
     expect(clearQueryClient).toHaveBeenCalledTimes(clearCount)
     expect(queryClient.getQueryData(['private'])).toEqual({ value: 'fresh cache' })
     expect(mockNativeFetch).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('ada@example.com')).toBeTruthy()
   })
 
   it('shows non-Ory 409 details verbatim and leaves mock auth intact', async () => {
