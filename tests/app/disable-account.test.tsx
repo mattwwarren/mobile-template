@@ -457,6 +457,28 @@ describe('Disable my account in Settings', () => {
     expect(result.current.isSessionCurrent()).toBe(true)
   })
 
+  it('signs out when a failed login overtakes a pending logout', async () => {
+    const { result } = await renderHook(() => useAuth(), { wrapper: AuthProvider })
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+    await act(async () => result.current.login({ email: 'dev@example.com' }))
+    mockSecureStore.setItemAsync.mockRejectedValue(new Error('storage canary'))
+
+    await act(async () => {
+      const loggingOut = result.current.logout()
+      const loggingIn = result.current.login({ email: 'other@example.com' })
+      await expect(loggingIn).rejects.toThrow(
+        'Unable to save your mock session on this device. Please try again.'
+      )
+      await loggingOut
+    })
+
+    expect(result.current.user).toBeNull()
+    expect(result.current.isSessionCurrent()).toBe(false)
+    expect(result.current.isLoading).toBe(false)
+    expect(mockStorage.has('mock_auth_user')).toBe(false)
+    expect(mockStorage.has('mock_auth_token')).toBe(false)
+  })
+
   it('discards a delayed restoration read after logout', async () => {
     const initialRead = deferred<string | null>()
     mockSecureStore.getItemAsync.mockImplementationOnce(() => initialRead.promise)

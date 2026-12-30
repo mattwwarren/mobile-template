@@ -27,6 +27,9 @@ export function createMockProvider(): AuthProviderImplementation {
   // The generation that published or retained the current user. It lags
   // sessionGeneration while a login or logout is still pending.
   let publishedGeneration = 0
+  // A logout newer than publishedGeneration has ended the user still in the store,
+  // even if a later login superseded it before it could publish that.
+  let logoutGeneration = 0
   let restorationStarted = false
 
   async function restore(generation: number): Promise<void> {
@@ -134,8 +137,10 @@ export function createMockProvider(): AuthProviderImplementation {
       }
     } catch {
       if (generation === sessionGeneration) {
+        const loggedOut = logoutGeneration > publishedGeneration
         publishedGeneration = generation
         store.setState({
+          ...(loggedOut ? { user: null } : {}),
           error: new Error(LOGIN_SAVE_FAILED_MESSAGE),
           isLoading: false,
         })
@@ -146,6 +151,7 @@ export function createMockProvider(): AuthProviderImplementation {
 
   const logout = async () => {
     const generation = ++sessionGeneration
+    logoutGeneration = generation
     await serializeStorage(async () => {
       let failed = false
       try {
