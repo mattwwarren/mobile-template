@@ -53,6 +53,7 @@ function AuthInspector() {
     <View>
       <Text testID="auth-user">{auth.user?.email ?? 'signed out'}</Text>
       <Text testID="auth-error">{auth.error?.message ?? ''}</Text>
+      <Text testID="auth-loading-state">{String(auth.isLoading)}</Text>
       <Text testID="session-current">{String(auth.isSessionCurrent())}</Text>
       <Pressable
         testID="consumer-login"
@@ -420,6 +421,7 @@ describe('Disable my account in Settings', () => {
     expect(mockStorage.has('mock_auth_token')).toBe(false)
     expect(screen.getByTestId('session-current').props.children).toBe('false')
     expect(screen.getByTestId('auth-error').props.children).toBe('')
+    expect(screen.getByTestId('auth-loading-state').props.children).toBe('false')
   })
 
   it('discards a delayed restoration read after a completed login', async () => {
@@ -443,6 +445,7 @@ describe('Disable my account in Settings', () => {
     expect(
       mockSecureStore.setItemAsync.mock.calls.filter(([key]) => key === 'mock_auth_token')
     ).toHaveLength(tokenWriteCount)
+    expect(screen.getByTestId('auth-loading-state').props.children).toBe('false')
   })
 
   it('orders logout cleanup after a restoration token write already in progress', async () => {
