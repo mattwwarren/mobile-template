@@ -82,6 +82,9 @@ export function createMockProvider(): AuthProviderImplementation {
   }
 
   const useAuthState = (): AuthState => {
+    'use no memo'
+    // React Compiler treats the factory's mutable variables as constants: it hoists
+    // the effect out of their scope and reads the live generation as the snapshot.
     const state = store.useStore()
 
     useEffect(() => {
