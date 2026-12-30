@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import { clearMockAuthToken, setMockAuthToken } from '@/api/client'
 import type { AuthProviderImplementation, AuthState, AuthUser } from '../types'
 import { createExternalAuthStore } from './createExternalStore'
+import { createStorageQueue } from './createStorageQueue'
 
 const MOCK_USER_KEY = 'mock_auth_user'
 const MOCK_TOKEN = 'mock-dev-token'
@@ -21,18 +22,9 @@ const DEFAULT_USER: AuthUser = {
 
 export function createMockProvider(): AuthProviderImplementation {
   const store = createExternalAuthStore()
+  const serializeStorage = createStorageQueue()
   let sessionGeneration = 0
-  let storageQueue: Promise<void> = Promise.resolve()
   let restorationStarted = false
-
-  function serializeStorage<T>(operation: () => Promise<T>): Promise<T> {
-    const result = storageQueue.then(operation, operation)
-    storageQueue = result.then(
-      () => undefined,
-      () => undefined
-    )
-    return result
-  }
 
   async function restore(generation: number): Promise<void> {
     let stored: string | null
