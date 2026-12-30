@@ -1,0 +1,68 @@
+{
+  "name": "{{ project_slug }}",
+  "version": "1.0.0",
+  "main": "expo-router/entry",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "web": "expo start --web",
+    "test": "jest",
+    "test:integration": "jest --testPathPattern=tests/integration",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "typecheck": "tsc --noEmit",
+    "generate:types": "bash scripts/generate-types.sh"
+  },
+  "dependencies": {
+    "@expo/vector-icons": "~15.1.1",
+    "@hookform/resolvers": "~5.2.2",
+    "@ory/client-fetch": "1.22.66",
+    "@tanstack/react-query": "~5.90.21",
+    "expo": "~57.0.34",
+    "expo-constants": "~57.0.25",
+    "expo-font": "~57.0.1",
+    "expo-linking": "~57.0.14",
+    "expo-router": "~57.0.32",
+    "expo-secure-store": "~57.0.4",
+    "expo-status-bar": "~57.0.1",
+{%- if enable_eas %}
+    "expo-updates": "~57.0.29",
+{%- endif %}
+    "openapi-typescript": "~7.13.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "react-hook-form": "~7.71.1",
+    "react-native": "0.86.3",
+    "react-native-gesture-handler": "~2.32.0",
+    "react-native-reanimated": "4.5.1",
+    "react-native-safe-area-context": "~5.7.0",
+    "react-native-screens": "4.26.2",
+    "react-native-worklets": "0.10.1",
+    "socket.io-client": "~4.8.0",
+    "zod": "~4.3.6"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "~2.3.12",
+    "@faker-js/faker": "~10.3.0",
+    "@react-native/jest-preset": "~0.86.3",
+    "@testing-library/react-native": "~14.0.1",
+    "@types/react": "~19.2.17",
+    "babel-preset-expo": "~57.0.3",
+    "jest": "~29.7.0",
+    "jest-expo": "~57.0.6",
+    "test-renderer": "~1.2.0",
+    "typescript": "~5.9.3"
+  },
+  "private": true,
+  "expo": {
+    "install": {
+      "exclude": [
+        "typescript"
+      ]
+    }
+  }
+}
