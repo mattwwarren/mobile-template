@@ -10,6 +10,7 @@ export type AuthStatus = typeof AUTH_STATUS_UNCONFIGURED
 export interface AuthState {
   user: AuthUser | null
   isAuthenticated: boolean
+  isSessionCurrent: () => boolean
   isLoading: boolean
   error: Error | null
   status?: AuthStatus

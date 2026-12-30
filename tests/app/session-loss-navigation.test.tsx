@@ -17,6 +17,7 @@ jest.mock('@/auth', () => {
         () => mockSession.authenticated
       ),
       user: null,
+      isSessionCurrent: () => mockSession.authenticated,
       logout: async () => {
         mockSession.authenticated = false
         for (const listener of mockSession.listeners) listener()
@@ -28,20 +29,20 @@ jest.mock('@/realtime', () => ({
   SocketProvider: ({ children }: { children: unknown }) => children,
 }))
 
+import { QueryClientProvider } from '@tanstack/react-query'
 import { router, Stack } from 'expo-router'
 import { fireEvent, renderRouter, screen } from 'expo-router/testing-library'
 import { act } from 'react'
 import { Text } from 'react-native'
-
-import { AuthSessionObserver } from '../../app/_layout'
+import { AuthSessionObserver, queryClient } from '../../app/_layout'
 import SettingsScreen from '../../app/(tabs)/settings'
 
 function Layout() {
   return (
-    <>
+    <QueryClientProvider client={queryClient}>
       <AuthSessionObserver />
       <Stack />
-    </>
+    </QueryClientProvider>
   )
 }
 
@@ -90,7 +91,7 @@ it.each([
   expectSignedOutOnLogin(app)
 })
 
-// Settings also redirects for itself with the default mock provider.
+// The root observer handles Sign Out for every provider.
 it('lands on login after Sign Out from Settings', async () => {
   const app = renderRouter(routes, { initialUrl: '/settings' })
   await app

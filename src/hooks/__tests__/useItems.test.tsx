@@ -26,6 +26,10 @@ function createTestQueryClient() {
         retry: false,
         gcTime: 0,
       },
+      // The default five-minute mutation gc timer keeps Jest from exiting.
+      mutations: {
+        gcTime: 0,
+      },
     },
   })
 }

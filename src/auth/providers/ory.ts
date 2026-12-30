@@ -4,6 +4,7 @@ import { clearAuthToken, getAuthToken, registerOrySession, setAuthToken } from '
 import { createOrySdkFetch, NativeTransportError } from '@/api/nativeTransport'
 import type { AuthProviderImplementation, AuthState, AuthUser } from '../types'
 import { createExternalAuthStore } from './createExternalStore'
+import { createStorageQueue } from './createStorageQueue'
 
 const SDK_MISSING_MESSAGE =
   'Ory SDK (@ory/client-fetch) is not installed correctly. Run: npm install --save-exact @ory/client-fetch@1.22.66'
@@ -176,16 +177,7 @@ function loginError(error: unknown, isPasswordSubmission: boolean, body: unknown
 
 let sessionGeneration = 0
 let activeSessionToken: string | null = null
-let storageQueue: Promise<void> = Promise.resolve()
-
-function serializeStorage<T>(operation: () => Promise<T>): Promise<T> {
-  const result = storageQueue.then(operation, operation)
-  storageQueue = result.then(
-    () => undefined,
-    () => undefined
-  )
-  return result
-}
+const serializeStorage = createStorageQueue()
 
 async function persistToken(token: string, generation: number): Promise<boolean> {
   return serializeStorage(async () => {
@@ -482,9 +474,19 @@ export function createOryProvider(): AuthProviderImplementation {
 
   const useAuthState = (): AuthState => {
     const state = store.useStore()
+    const snapshotGeneration = sessionGeneration
+    const snapshotToken = activeSessionToken
+    const isSessionCurrent = () =>
+      state.user !== null &&
+      snapshotGeneration === sessionGeneration &&
+      snapshotToken !== null &&
+      snapshotToken === activeSessionToken &&
+      store.getSnapshot().user !== null
+
     return {
       user: state.user,
       isAuthenticated: state.user !== null,
+      isSessionCurrent,
       isLoading: state.isLoading,
       error: state.error,
     }

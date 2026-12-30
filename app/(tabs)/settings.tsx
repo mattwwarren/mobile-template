@@ -1,22 +1,45 @@
 import Constants from 'expo-constants'
-import { router } from 'expo-router'
-import { useCallback, useState } from 'react'
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { useCallback, useEffect, useState } from 'react'
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 
-import { fetchApi, isOryProvider } from '@/api/client'
+import { ApiError, fetchApi } from '@/api/client'
 import { useAuth } from '@/auth'
 import { Button, Card } from '@/components/ui'
+import { useDisableMyAccount } from '@/hooks/useDisableMyAccount'
 import { borderRadius, colors, fontSize, spacing } from '@/lib/theme'
+
+const UNCERTAIN_DISABLE_MESSAGE =
+  "We couldn't confirm whether your account was disabled. Check your account status or contact your administrator before trying again."
 
 export default function SettingsScreen() {
   const { user, logout } = useAuth()
+  const { disable, error: disableError, isPending: isDisablePending } = useDisableMyAccount()
   const [healthStatus, setHealthStatus] = useState<string | null>(null)
   const [healthLoading, setHealthLoading] = useState(false)
 
   const handleLogout = async () => {
     await logout()
-    if (!isOryProvider()) router.replace('/')
   }
+
+  const handleDisableConfirmation = () => {
+    Alert.alert('Disable your account?', 'You will be signed out. You cannot undo this.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Disable',
+        style: 'destructive',
+        onPress: () => disable().catch(() => undefined),
+      },
+    ])
+  }
+
+  useEffect(() => {
+    if (!disableError) return
+    const message =
+      disableError instanceof ApiError && disableError.status === 409
+        ? disableError.message
+        : UNCERTAIN_DISABLE_MESSAGE
+    Alert.alert('Unable to disable your account', message)
+  }, [disableError])
 
   const handleHealthCheck = useCallback(async () => {
     setHealthLoading(true)
@@ -42,10 +65,18 @@ export default function SettingsScreen() {
       <Card style={styles.section}>
         <Text style={styles.sectionLabel}>Account</Text>
         {user ? (
-          <View style={styles.userInfo}>
-            {user.name ? <Text style={styles.userName}>{user.name}</Text> : null}
-            <Text style={styles.userEmail}>{user.email}</Text>
-          </View>
+          <>
+            <View style={styles.userInfo}>
+              {user.name ? <Text style={styles.userName}>{user.name}</Text> : null}
+              <Text style={styles.userEmail}>{user.email}</Text>
+            </View>
+            <Button
+              title="Disable my account"
+              onPress={handleDisableConfirmation}
+              variant="danger"
+              loading={isDisablePending}
+            />
+          </>
         ) : (
           <Text style={styles.noUser}>Not signed in</Text>
         )}
@@ -83,7 +114,12 @@ export default function SettingsScreen() {
         </View>
       </Card>
 
-      <Pressable style={styles.logoutButton} onPress={handleLogout}>
+      <Pressable
+        style={[styles.logoutButton, isDisablePending && styles.disabled]}
+        onPress={handleLogout}
+        disabled={isDisablePending}
+        accessibilityState={{ disabled: isDisablePending }}
+      >
         <Text style={styles.logoutText}>Sign Out</Text>
       </Pressable>
     </ScrollView>
@@ -165,6 +201,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     alignItems: 'center',
     marginTop: spacing.md,
+  },
+  disabled: {
+    opacity: 0.5,
   },
   logoutText: {
     color: colors.background,

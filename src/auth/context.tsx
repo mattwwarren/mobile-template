@@ -5,6 +5,7 @@ import type { AuthProviderImplementation, AuthProviderType, AuthStatus, AuthUser
 export interface AuthContextValue {
   user: AuthUser | null
   isAuthenticated: boolean
+  isSessionCurrent: () => boolean
   isLoading: boolean
   error: Error | null
   status?: AuthStatus
