@@ -1,10 +1,12 @@
 import { ApiError } from '@/api/client'
 import type { ItemListParams } from '@/api/items'
 import type { DashboardStats, Item, ItemCreate, ItemUpdate, PaginatedResponse } from '@/api/types'
+import { SELF_DISABLE_OWNER_MESSAGE } from '@/api/userMessages'
 import { createDashboardStats, createItem, createItemList } from './factories/items'
 
 // Mutable state for testing create/update/delete
 let items: Item[] = createItemList(25)
+let disableMeOwnerConflict = false
 
 function delay(ms = 50): Promise<void> {
   return new Promise((resolve) => {
@@ -15,6 +17,20 @@ function delay(ms = 50): Promise<void> {
 /** Reset mock state to initial data. Call in beforeEach. */
 export function resetMockApi(): void {
   items = createItemList(25)
+  disableMeOwnerConflict = false
+}
+
+export function setMockDisableMeOwnerConflict(enabled: boolean): void {
+  disableMeOwnerConflict = enabled
+}
+
+export const mockUsersApi = {
+  disableMe: async (): Promise<void> => {
+    await delay()
+    if (disableMeOwnerConflict) {
+      throw new ApiError(409, 'Conflict', SELF_DISABLE_OWNER_MESSAGE)
+    }
+  },
 }
 
 export const mockItemsApi = {

@@ -11,6 +11,7 @@ export function createUnconfiguredProvider(type: AuthProviderType): AuthProvider
   const state: AuthState = {
     user: null,
     isAuthenticated: false,
+    isSessionCurrent: () => false,
     isLoading: false,
     error,
     status: AUTH_STATUS_UNCONFIGURED,

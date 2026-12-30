@@ -482,9 +482,19 @@ export function createOryProvider(): AuthProviderImplementation {
 
   const useAuthState = (): AuthState => {
     const state = store.useStore()
+    const snapshotGeneration = sessionGeneration
+    const snapshotToken = activeSessionToken
+    const isSessionCurrent = () =>
+      state.user !== null &&
+      snapshotGeneration === sessionGeneration &&
+      snapshotToken !== null &&
+      snapshotToken === activeSessionToken &&
+      store.getSnapshot().user !== null
+
     return {
       user: state.user,
       isAuthenticated: state.user !== null,
+      isSessionCurrent,
       isLoading: state.isLoading,
       error: state.error,
     }

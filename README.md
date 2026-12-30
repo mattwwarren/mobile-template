@@ -109,6 +109,24 @@ The `fetchApi` wrapper in `src/api/client.ts` handles:
 - Base URL configuration
 - Error handling
 
+`usersApi.disableMe()` sends `POST /users/me/disable` without an organization
+selection or request body. `EXPO_PUBLIC_USE_MOCKS=true` selects its in-memory
+mock, which succeeds by default and can return a deterministic sole-owner 409
+in tests. With mocks disabled, the app calls the backend. A 409 explains that
+the account is the only enabled owner of an enabled organization and gives the
+user the backend's suggested next step. Ory gateway responses omit backend
+details, so this endpoint maps Ory's 409 to that same fixed explanation.
+
+Settings asks for confirmation before disabling the account. On success, the
+app signs out only the session that started the request; the root auth observer
+clears private query data and redirects to login. The auth provider must expose
+`isSessionCurrent()`, a synchronous check that remains valid after the screen
+that started a request unmounts. Providers added to this template must bind it
+to the live session so a late response cannot sign out a replacement session.
+If a request fails without confirming its outcome, the app keeps the session,
+does not retry automatically, and tells the user to check account status or
+contact an administrator before trying again.
+
 ### Type Generation
 
 Generate TypeScript types from the backend OpenAPI spec:

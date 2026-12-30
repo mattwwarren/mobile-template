@@ -1,5 +1,6 @@
 import { itemsApi } from '@/api/items'
 import type { DashboardStats, Item, ItemCreate, ItemUpdate, PaginatedResponse } from '@/api/types'
+import { usersApi } from '@/api/users'
 
 // Mock the fetchApi to capture requests without making real network calls
 jest.mock('@/config', () => ({ USE_MOCKS: false }))
@@ -323,5 +324,21 @@ describe('API Contract: Items', () => {
       expect(typeof result.active_items).toBe('number')
       expect(typeof result.archived_items).toBe('number')
     })
+  })
+})
+
+describe('API Contract: Users', () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+  })
+
+  it('disables the current user with an empty POST and a void result', async () => {
+    fetchApi.mockResolvedValue(undefined)
+
+    const result = await usersApi.disableMe()
+
+    expect(result).toBeUndefined()
+    expect(fetchApi).toHaveBeenCalledTimes(1)
+    expect(fetchApi).toHaveBeenCalledWith('/users/me/disable', { method: 'POST' })
   })
 })
