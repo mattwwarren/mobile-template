@@ -470,6 +470,7 @@ describe('Disable my account in Settings', () => {
       await initialRead.promise
     })
 
+    expect(screen.getByTestId('auth-user').props.children).toBe('signed out')
     expect(mockSecureStore.setItemAsync).not.toHaveBeenCalledWith(
       'mock_auth_token',
       expect.anything()
