@@ -24,6 +24,9 @@ export function createMockProvider(): AuthProviderImplementation {
   const store = createExternalAuthStore()
   const serializeStorage = createStorageQueue()
   let sessionGeneration = 0
+  // The generation that published or retained the current user. It lags
+  // sessionGeneration while a login or logout is still pending.
+  let publishedGeneration = 0
   let restorationStarted = false
 
   async function restore(generation: number): Promise<void> {
@@ -68,6 +71,7 @@ export function createMockProvider(): AuthProviderImplementation {
         return generation === sessionGeneration
       })
       if (current && generation === sessionGeneration) {
+        publishedGeneration = generation
         store.setState({ user, isLoading: false, error: null })
       }
     } catch {
@@ -94,7 +98,7 @@ export function createMockProvider(): AuthProviderImplementation {
       void restore(generation)
     }, [])
 
-    const snapshotGeneration = sessionGeneration
+    const snapshotGeneration = publishedGeneration
     const isSessionCurrent = () =>
       state.user !== null &&
       snapshotGeneration === sessionGeneration &&
@@ -125,10 +129,12 @@ export function createMockProvider(): AuthProviderImplementation {
         return generation === sessionGeneration
       })
       if (current && generation === sessionGeneration) {
+        publishedGeneration = generation
         store.setState({ user, error: null, isLoading: false })
       }
     } catch {
       if (generation === sessionGeneration) {
+        publishedGeneration = generation
         store.setState({
           error: new Error(LOGIN_SAVE_FAILED_MESSAGE),
           isLoading: false,

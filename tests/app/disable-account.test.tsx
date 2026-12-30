@@ -22,7 +22,15 @@ jest.mock('@/realtime', () => ({
 }))
 
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react-native'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react-native'
 import { Alert, Pressable, Text, View } from 'react-native'
 
 import { usersApi } from '@/api/users'
@@ -46,8 +54,11 @@ const LOGOUT_CLEANUP_WARNING =
 
 type AlertButton = { text?: string; style?: string; onPress?: () => void }
 
+let renderedIsSessionCurrent: () => boolean = () => false
+
 function AuthInspector() {
   const auth = useAuth()
+  renderedIsSessionCurrent = auth.isSessionCurrent
 
   return (
     <View>
@@ -398,6 +409,52 @@ describe('Disable my account in Settings', () => {
     expect(mockSecureStore.deleteItemAsync).toHaveBeenCalledTimes(deleteCount)
     expect(mockRouter.replace).toHaveBeenCalledTimes(redirectCount)
     expect(clearQueryClient).toHaveBeenCalledTimes(clearCount)
+  })
+
+  it('never reports a session rendered during a pending second login as current', async () => {
+    await render(<TestApp route="settings" />)
+    await waitFor(() => expect(screen.getByText('signed out')).toBeTruthy())
+    await signIn()
+    const userWrite = deferred<void>()
+    mockSecureStore.setItemAsync.mockImplementation(async (key: string, value: string) => {
+      if (key === 'mock_auth_user') await userWrite.promise
+      mockStorage.set(key, value)
+    })
+
+    await fireEvent.press(screen.getByTestId('consumer-login'))
+    await waitFor(() =>
+      expect(screen.getByTestId('auth-loading-state').props.children).toBe('true')
+    )
+    const pendingIsSessionCurrent = renderedIsSessionCurrent
+    expect(screen.getByTestId('auth-user').props.children).toBe('dev@example.com')
+    expect(pendingIsSessionCurrent()).toBe(false)
+
+    await act(async () => {
+      userWrite.resolve()
+      await userWrite.promise
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('auth-loading-state').props.children).toBe('false')
+    )
+
+    expect(pendingIsSessionCurrent()).toBe(false)
+    expect(renderedIsSessionCurrent()).toBe(true)
+  })
+
+  it('reports the retained session as current after a failed second login', async () => {
+    const { result } = await renderHook(() => useAuth(), { wrapper: AuthProvider })
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+    await act(async () => result.current.login({ email: 'dev@example.com' }))
+    mockSecureStore.setItemAsync.mockRejectedValue(new Error('storage canary'))
+
+    await act(async () => {
+      await expect(result.current.login({ email: 'other@example.com' })).rejects.toThrow(
+        'Unable to save your mock session on this device. Please try again.'
+      )
+    })
+
+    expect(result.current.user?.email).toBe('dev@example.com')
+    expect(result.current.isSessionCurrent()).toBe(true)
   })
 
   it('discards a delayed restoration read after logout', async () => {
